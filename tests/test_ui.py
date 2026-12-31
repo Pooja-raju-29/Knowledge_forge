@@ -25,7 +25,7 @@ def test_index_has_all_views_and_crawl_limits(client):
     for view in ("chat", "learn", "search", "create", "graph", "tools", "insights"):
         assert f'data-view-pane="{view}"' in html
     for ident in ("form-site", "crawl-jobs", "search-form", "create-form", "graph-out", "sb-frames", "fc-count",
-                  "learn-main", "learn-go"):
+                  "learn-main", "learn-go", "learn-place"):
         assert f'id="{ident}"' in html
     assert re.search(r'id="site-pages"[^>]*max="\d+"', html)
     for js in FEATURE_JS:

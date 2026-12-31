@@ -32,6 +32,8 @@ UP_LR = 3.0            # likelihood ratio for "knows the prerequisite" after a c
 DOWN_LR = 1.8          # likelihood ratio against it, scaled by its share of blame for a miss
 INFERRED_CAP = 0.8     # below MASTERED: inference alone cannot certify mastery
 MAX_CANDIDATES = 12
+PLACEMENT_QUESTIONS = 5
+PLACEMENT_STOP = 0.3   # an untouched concept scores 0.72 or more, so only settled ones end the quiz
 
 # Overload filter: hidden state "overloaded", observed through accuracy and slowness.
 STAY_FINE, TO_OVERLOADED, RECOVER = 0.9, 0.1, 0.3
@@ -142,6 +144,18 @@ def next_probe(path: dict, data: dict, k: int = 3) -> list[dict]:
                     "reason": (f"Not sure yet ({p:.0%}); an answer here also tells us about "
                                f"{len(ancestors(path, cid))} concept(s) it rests on.")})
     return sorted(out, key=lambda d: -d["score"])[:k]
+
+
+def next_placement(path: dict, data: dict, asked: list[str]) -> dict | None:
+    """The next question of the placement quiz, one per concept, or None when it is finished.
+
+    It ends after PLACEMENT_QUESTIONS, or as soon as no answer would score PLACEMENT_STOP or more.
+    """
+    if len(asked) >= PLACEMENT_QUESTIONS:
+        return None
+    probes = next_probe(path, data, len(path["concepts"]))
+    best = next((p for p in probes if p["concept"] not in asked), None)
+    return best if best and best["score"] >= PLACEMENT_STOP else None
 
 
 # ─── Load filter (calm mode) ────────────────────────────────────────────────

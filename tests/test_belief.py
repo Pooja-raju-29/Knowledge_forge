@@ -76,6 +76,30 @@ def test_probe_discounts_concepts_with_evidence():
     assert ranked.index("c") < ranked.index("d")
 
 
+def test_placement_finishes_early_or_after_five_questions():
+    def replay(path, knows):
+        d, asked = fresh(), []
+        while probe := belief.next_placement(path, d, asked):
+            cid = probe["concept"]
+            learning.record_answer(d, cid, cid in knows, "recall")
+            belief.spread(path, d, cid, cid in knows)
+            asked.append(cid)
+        assert len(asked) == len(set(asked)) <= belief.PLACEMENT_QUESTIONS
+        return d, asked
+
+    short = {**PATH, "concepts": {c: PATH["concepts"][c] for c in "abc"}, "requires": {"b": ["a"], "c": ["b"]}}
+    d, asked = replay(short, "")
+    assert asked == ["c", "b"] and belief.belief(d, "a") < learning.P_INIT  # two misses settle what they rest on
+    d, _ = replay(short, "abc")
+    assert all(belief.belief(d, c) >= learning.READY for c in "abc")
+
+    ids = [f"c{i:02}" for i in range(20)]
+    long = {**PATH, "concepts": {c: {"id": c, "name": c} for c in ids},
+            "requires": {c: [before] for before, c in zip(ids, ids[1:])}}
+    d, asked = replay(long, ids[:10])
+    assert len(asked) == belief.PLACEMENT_QUESTIONS
+
+
 def test_load_filter_rises_on_misses_and_slowness_and_recovers():
     d = fresh()
     for _ in range(5):

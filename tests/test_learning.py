@@ -319,3 +319,22 @@ def test_bayesian_endpoints_and_calm_mode(kb, monkeypatch):
     assert plan["calm"] and plan["progress"]["streak"] == 0
     assert sum(i["kind"] == "learn" for i in plan["items"]) <= 1
     assert c.post("/api/learn/profile", json={**who, "interests": "nope"}).status_code == 400
+
+
+def test_placement_endpoint_asks_each_concept_once_and_reports_the_level(kb, monkeypatch):
+    kb.sync_source([TEXT], "bp.txt", "text")
+    from knowledge_forge import graph
+
+    monkeypatch.setattr(graph, "build_graph", lambda *a, **k: GRAPH)
+    fake_llm(monkeypatch, "bad")
+    c = TestClient(create_app(kb))
+    who, asked = {"learner": "abcdef123456"}, []
+    while not (r := c.post("/api/learn/placement", json={**who, "asked": asked}).json())["done"]:
+        assert r["concept"] not in asked and len(asked) < r["max"] == 5
+        q = r["question"]
+        assert q["type"] == "recall"
+        ans = c.post("/api/learn/answer", json={**who, "concept": r["concept"], "question": q, "given": q["answer"]})
+        assert ans.json()["correct"]
+        asked.append(r["concept"])
+    assert asked and set(r["ready"]) == {"Backpropagation", "Gradient", "Chain rule"} and r["total"] == 3
+    assert c.post("/api/learn/placement", json={**who, "asked": "backprop"}).status_code == 400

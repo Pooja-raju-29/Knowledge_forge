@@ -1176,6 +1176,27 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         state = learning.load_learner(learner)
         return jsonify({"success": True, "probes": belief.next_probe(path, state, 3)})
 
+    @route("/api/learn/placement", methods=("POST",))
+    @api_endpoint(limited=True)
+    def learn_placement():
+        """The next question of the placement quiz, or the result. ``asked`` lists the concepts asked so far."""
+        data = _json_body()
+        k, scope, learner, path = _learn_ctx(data)
+        asked = data.get("asked") or []
+        if not isinstance(asked, list) or not all(isinstance(c, str) for c in asked):
+            raise ValidationError("asked must be a list of concept ids.")
+        state = learning.load_learner(learner)
+        probe = belief.next_placement(path, state, asked)
+        if not probe:
+            ready = [c["name"] for cid, c in path["concepts"].items() if learning.mastery(state, cid) >= learning.READY]
+            return jsonify({"success": True, "done": True, "ready": ready, "total": len(path["concepts"])})
+        lesson = learning.build_lesson(k, path, probe["concept"], state, sources=scope, mode="review")
+        # A lucky guess would misplace the learner, so a written answer comes before multiple choice.
+        question = min(lesson["questions"], key=lambda q: learning.P_GUESS[q["type"]])
+        return jsonify({"success": True, "done": False, "concept": probe["concept"], "name": probe["name"],
+                        "reason": probe["reason"], "question": question, "max": belief.PLACEMENT_QUESTIONS,
+                        "fallback": lesson["fallback"]})
+
     @route("/api/learn/complete", methods=("POST",))
     @api_endpoint
     def learn_complete():

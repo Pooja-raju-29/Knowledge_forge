@@ -52,6 +52,7 @@
   /* ─── Plan ─── */
   async function loadPlan(btn) {
     setLoading(btn, true);
+    $("#learn-place").disabled = true;  // the plan would replace the quiz when it arrives
     fill(out(), el("div", { class: "skeleton", style: "height:84px" }), el("div", { class: "skeleton", style: "height:260px" }));
     try {
       await api("/api/learn/profile", { method: "POST", body: { learner, calm: $("#learn-calm").checked,
@@ -60,7 +61,7 @@
       renderPlan();
       loadProgress();
     } catch (err) { fail(out(), err); }
-    finally { setLoading(btn, false); }
+    finally { setLoading(btn, false); $("#learn-place").disabled = false; }
   }
 
   function ledger(p) {
@@ -186,7 +187,12 @@
       el("section", { class: "questions", "aria-label": "Check your understanding" },
         el("header", { class: "block-head" }, el("h3", { class: "learn-h" }, "Check your understanding"), count),
         el("p", { class: "muted" }, "Answer every question to finish the lesson. Recalling it now is what makes it stick."),
-        L.questions.map((q, i) => questionCard(q, i))),
+        L.questions.map((q, i) => questionCard(q, i, L.concept, (r) => {
+          answers[i] = { correct: r.correct };
+          const n = answers.filter(Boolean).length;
+          $("#q-count").textContent = `${n} of ${L.questions.length} answered`;
+          if (n === L.questions.length) finish();
+        }))),
       el("div", { class: "lesson-finish", id: "lesson-finish" }));
     out().scrollTop = 0;
     $("#view-learn").scrollTop = 0;
@@ -232,7 +238,7 @@
     } catch (err) { toast(err.message, "error"); }
   }
 
-  function questionCard(q, i) {
+  function questionCard(q, i, concept, onAnswer) {
     const name = `q-${i}`;
     const feedback = el("div", { class: "q-feedback", "aria-live": "polite" });
     let input;
@@ -254,8 +260,7 @@
       if (given == null || given === "") { toast(q.type === "mcq" ? "Pick an option first." : "Write an answer first.", "info"); return; }
       setLoading(check, true);
       try {
-        const r = await api("/api/learn/answer", { method: "POST", body: body({ concept: lesson.concept, question: q, given, ms: Math.round(performance.now() - shownAt) }) });
-        answers[i] = { correct: r.correct };
+        const r = await api("/api/learn/answer", { method: "POST", body: body({ concept, question: q, given, ms: Math.round(performance.now() - shownAt) }) });
         card.classList.add(r.correct ? "right" : "wrong");
         card.querySelectorAll("input,textarea").forEach((x) => { x.disabled = true; });
         if (q.type === "mcq") card.querySelectorAll(".q-option")[q.answer]?.classList.add("is-answer");
@@ -268,9 +273,7 @@
           ? el("p", { class: "q-gaps" }, `Most likely gap: ${r.likely_gaps[0].name} (${Math.round(r.likely_gaps[0].probability * 100)}%).`) : null;
         const rest = r.overloaded ? el("p", { class: "q-gaps" }, "This looks like a lot. A short break is fine; your progress is saved.") : null;
         fill(feedback, el("p", {}, el("strong", {}, r.correct ? "Correct." : "Not quite."), " ", score, " ", (r.feedback || "") + shown), missing, gaps, rest);
-        const n = answers.filter(Boolean).length;
-        $("#q-count").textContent = `${n} of ${lesson.questions.length} answered`;
-        if (n === lesson.questions.length) finish();
+        onAnswer(r);
       } catch (err) { toast(err.message, "error"); }
       finally { setLoading(check, false); }
     });
@@ -297,6 +300,38 @@
       $("#lesson-finish").scrollIntoView({ block: "nearest", behavior: "smooth" });
       loadProgress();
     } catch (err) { toast(err.message, "error"); }
+  }
+
+  /* ─── Placement quiz: up to five questions to find what the learner already knows ─── */
+  async function placement(btn, asked = []) {
+    setLoading(btn, true);
+    try {
+      const r = await api("/api/learn/placement", { method: "POST", body: body({ asked }) });
+      if (r.done) return renderPlacement(r, asked.length);
+      const next = el("div", { class: "lesson-finish" });
+      fill(out(),
+        el("header", { class: "block-head" }, el("h2", { class: "learn-h" }, "Find my level"),
+          el("span", { class: "muted" }, `Question ${asked.length + 1} of up to ${r.max}`)),
+        el("p", { class: "muted" }, r.reason),  // not the name: it can be the answer
+        r.fallback ? el("p", { class: "notice" }, "Built from your source text because the model was unavailable.") : null,
+        questionCard(r.question, asked.length, r.concept, () => {
+          fill(next, el("button", { class: "btn primary", onclick: (e) => placement(e.currentTarget, [...asked, r.concept]) }, "Continue", icon("right")));
+          loadProgress();
+        }), next);
+      $("#view-learn").scrollTop = 0;
+    } catch (err) { toast(err.message, "error"); }
+    finally { setLoading(btn, false); }
+  }
+
+  function renderPlacement(r, n) {
+    fill(out(), el("div", { class: "card finish-card" },
+      el("p", { class: "finish-score" }, `${r.ready.length} of ${r.total}`),
+      el("p", {}, n ? `After ${plural(n, "question")}, this many concepts look familiar enough to build on.`
+        : "Your answers so far already place you: this many concepts look familiar enough to build on."),
+      r.ready.length ? el("p", { class: "muted" }, r.ready.join(", ")) : null,
+      el("div", { class: "finish-actions" },
+        el("button", { class: "btn primary", onclick: (e) => loadPlan(e.currentTarget) }, "Plan my session", icon("right")))));
+    loadProgress();
   }
 
   /* ─── Progress: the study path as a ladder ─── */
@@ -435,6 +470,7 @@
   }
 
   $("#learn-go").addEventListener("click", (e) => loadPlan(e.currentTarget));
+  $("#learn-place").addEventListener("click", (e) => placement(e.currentTarget));
   loadPacks();
   KF.onSources((sources) => {
     const sel = $("#learn-group");
