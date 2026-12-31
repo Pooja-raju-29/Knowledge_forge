@@ -157,6 +157,7 @@
         <button role="tab" class="tab" id="tab-graph" aria-controls="view-graph" data-view="graph" aria-selected="false"><svg><use href="#i-graph"/></svg><span>Graph</span></button>
         <button role="tab" class="tab" id="tab-tools" aria-controls="view-tools" data-view="tools" aria-selected="false"><svg><use href="#i-book"/></svg><span>Study tools</span></button>
         <button role="tab" class="tab" id="tab-insights" aria-controls="view-insights" data-view="insights" aria-selected="false"><svg><use href="#i-chart"/></svg><span>Insights</span></button>
+        <button role="tab" class="tab" id="tab-research" aria-controls="view-research" data-view="research" aria-selected="false"><svg><use href="#i-search"/></svg><span>Research</span></button>
       </nav>
       <div class="topbar-right">
       <div class="scope-pill" id="scope-pill" hidden>
@@ -333,6 +334,55 @@
         </div>
       </div>
     </section>
+
+    <section class="view hidden" id="view-research" data-view-pane="research" aria-labelledby="tab-research">
+      <div class="view-pad">
+        <div class="view-head">
+          <div>
+            <h1>Research workbench <span class="badge">POC</span></h1>
+            <p class="muted">Extract claims as quads, resolve entities, and inspect Bayesian claim probabilities &amp; disputes.</p>
+          </div>
+          <div class="toolbar">
+            <select id="res-extractor" aria-label="Extractor">
+              <option value="auto">auto</option>
+              <option value="pattern">pattern</option>
+              <option value="ner">ner</option>
+              <option value="llm">llm</option>
+              <option value="hybrid">hybrid</option>
+            </select>
+            <button class="btn primary" id="res-extract">Extract</button>
+            <button class="btn" id="res-analyze">Analyze</button>
+            <button class="btn ghost" id="res-clear">Clear</button>
+          </div>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card-head">
+              <div><h3>arXiv papers</h3><p class="muted">Search arXiv and add paper abstracts into your knowledge base.</p></div>
+            </div>
+            <form class="inline-form" id="res-arxiv-form">
+              <input type="text" id="res-arxiv-q" placeholder="Search arXiv (e.g. FlashAttention, LoRA, efficient attention)..." required>
+              <button class="btn" type="submit">Search</button>
+            </form>
+            <div id="res-arxiv-out" class="card-body"><p class="placeholder">Search arXiv to add papers.</p></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Ask the claim graph</h3><p class="muted">Entity-local + community-global retrieval over resolved claims.</p></div>
+            </div>
+            <form class="inline-form" id="res-ask-form">
+              <input type="text" id="res-ask-q" placeholder="Ask a question over extracted claims..." required>
+              <button class="btn" type="submit">Ask</button>
+            </form>
+            <div id="res-ask-out" class="card-body"><p class="placeholder">Extract and analyze sources, then ask a question.</p></div>
+          </article>
+        </div>
+
+        <div id="res-out" class="card-body"><p class="placeholder">Click <strong>Extract</strong> then <strong>Analyze</strong> to inspect claims, contested values, and entity merges.</p></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -363,5 +413,6 @@
 <script src="/static/create.js?v={{ asset_v }}"></script>
 <script src="/static/graph.js?v={{ asset_v }}"></script>
 <script src="/static/learn.js?v={{ asset_v }}"></script>
+<script src="/static/research.js?v={{ asset_v }}"></script>
 </body>
 </html>

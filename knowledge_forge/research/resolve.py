@@ -15,8 +15,9 @@ from collections import defaultdict
 
 _TITLES = frozenset("mr mrs ms dr prof professor sir lord lady president general king queen".split())
 _ORG_SUFFIX = frozenset("inc ltd llc corp corporation co company gmbh plc ag sa".split())
-_STOP = frozenset("the of and de von van la le".split())
+_STOP = frozenset("the of and de von van la le model method approach".split())
 _ROMAN = re.compile(r"^(?:[ivxlc]+|\d+)$")
+_VARIANT_SUFFIX = re.compile(r"^(.+?)[-\s](base|large|small|tiny|mini|xl|xxl|v\d+|\d+(?:\.\d+)?b?)$", re.I)
 STRONG = 0.85
 MERGE_P = 0.85
 
@@ -86,14 +87,61 @@ def _logit(p: float) -> float:
     return math.log(p / (1 - p))
 
 
-def resolve(mentions: list[dict], neighbors: dict[str, set[str]] | None = None) -> dict:
+def _variant_base(name: str) -> tuple[str, str]:
+    """Return ``(base_folded, variant_tag)`` if ``name`` has a model size/version suffix."""
+    s = " ".join((name or "").strip().split())
+    m = _VARIANT_SUFFIX.match(s)
+    if not m:
+        return fold(s), ""
+    return fold(m.group(1)), m.group(2).lower()
+
+
+def _faiss_block_pairs(items: list[dict], top_k: int = 6) -> set[tuple[int, int]]:
+    """Nearest-neighbor candidate blocking using FAISS over lightweight character-trigram vectors."""
+    if len(items) < 8:
+        return set()
+    try:
+        import faiss
+        import numpy as np
+    except ImportError:
+        return set()
+    dim = 64
+    vecs = np.zeros((len(items), dim), dtype="float32")
+    for idx, it in enumerate(items):
+        s = f" {fold(it['name'])} "
+        for k in range(max(len(s) - 2, 0)):
+            h = hash(s[k:k + 3]) % dim
+            vecs[idx, h] += 1.0
+        norm = float(np.linalg.norm(vecs[idx]))
+        if norm > 0:
+            vecs[idx] /= norm
+    index = faiss.IndexFlatIP(dim)
+    index.add(vecs)
+    sims, nbrs = index.search(vecs, min(top_k + 1, len(items)))
+    pairs: set[tuple[int, int]] = set()
+    for i in range(len(items)):
+        for rank in range(1, nbrs.shape[1]):
+            j = int(nbrs[i, rank])
+            if j >= 0 and j != i and float(sims[i, rank]) >= 0.55:
+                pairs.add((min(i, j), max(i, j)))
+    return pairs
+
+
+def resolve(
+    mentions: list[dict],
+    neighbors: dict[str, set[str]] | None = None,
+    abbreviations: dict[str, str] | None = None,
+) -> dict:
     """Cluster ``mentions`` (``{"name", "type", "source"}``; duplicates allowed).
 
     ``neighbors`` maps a folded name to the folded names it is related to anywhere in the data; shared
     neighbours raise the odds that two weakly similar names are one entity.
-    Returns ``{"entities": [...], "lookup": {folded name: entity id}, "merges": [...], "ambiguous": [...]}``.
+    ``abbreviations`` maps ``short -> long_form`` (e.g. from Schwartz-Hearst).
+    Returns ``{"entities": [...], "lookup": {folded name: entity id}, "merges": [...], "ambiguous": [...],
+    "variants": [...]}``.
     """
     neighbors = neighbors or {}
+    abbr_map = {fold(k): fold(v) for k, v in (abbreviations or {}).items()}
     uniq: dict[tuple[str, str], dict] = {}
     for m in mentions:
         name = " ".join(str(m.get("name", "")).split())
@@ -118,7 +166,14 @@ def resolve(mentions: list[dict], neighbors: dict[str, set[str]] | None = None) 
             blocks[t].append(i)
         if len(toks) >= 2:
             blocks[_initials(toks)].append(i)
-    pairs: set[tuple[int, int]] = set()
+    pairs: set[tuple[int, int]] = set(_faiss_block_pairs(items))
+    # Also ensure explicit abbreviation pairs are always candidates
+    by_fold = {fold(it["name"]): i for i, it in enumerate(items)}
+    for short_f, long_f in abbr_map.items():
+        if short_f in by_fold and long_f in by_fold:
+            i, j = by_fold[short_f], by_fold[long_f]
+            if i != j:
+                pairs.add((min(i, j), max(i, j)))
     for members in blocks.values():
         if len(members) > 60:  # a token shared by dozens of names says nothing
             continue
@@ -126,9 +181,22 @@ def resolve(mentions: list[dict], neighbors: dict[str, set[str]] | None = None) 
             for y in range(x + 1, len(members)):
                 pairs.add((members[x], members[y]))
 
+    variants: list[dict] = []
     scored = []
     for i, j in pairs:
         if not _compatible(items[i]["type"], items[j]["type"]):
+            continue
+        bi, vi = _variant_base(items[i]["name"])
+        bj, vj = _variant_base(items[j]["name"])
+        if (vi or vj) and bi == bj and vi != vj:
+            if vi and not vj:
+                variants.append({"from": items[i]["name"], "to": items[j]["name"], "relation": "variant_of"})
+            elif vj and not vi:
+                variants.append({"from": items[j]["name"], "to": items[i]["name"], "relation": "variant_of"})
+            continue  # never merge distinct model variants/sizes
+        fi, fj = fold(items[i]["name"]), fold(items[j]["name"])
+        if abbr_map.get(fi) == fj or abbr_map.get(fj) == fi:
+            scored.append((0.96, "abbreviation", i, j))
             continue
         s, why = similarity(items[i]["name"], items[j]["name"])
         if s > 0:
@@ -185,7 +253,7 @@ def resolve(mentions: list[dict], neighbors: dict[str, set[str]] | None = None) 
         entities.append(ent)
         for i in members:
             lookup.setdefault(fold(items[i]["name"]), ent["id"])
-    return {"entities": entities, "lookup": lookup, "merges": merges, "ambiguous": ambiguous}
+    return {"entities": entities, "lookup": lookup, "merges": merges, "ambiguous": ambiguous, "variants": variants}
 
 
 def _context(name_a: str, name_b: str, neighbors: dict[str, set[str]], a: dict, b: dict) -> float:

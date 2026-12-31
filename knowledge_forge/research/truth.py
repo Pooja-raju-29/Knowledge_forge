@@ -17,9 +17,12 @@ ranking of what to check first, not as ground truth.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 
 from knowledge_forge.research.quads import FUNCTIONAL
+
+_NUM_PREFIX = re.compile(r"^\s*([-+]?\d+(?:\.\d+)?)")
 
 N_FALSE = 10
 PRIOR_STRENGTH = 4.0
@@ -134,3 +137,57 @@ def status(p_true: float, contested: bool) -> str:
     if p_true >= 0.6:
         return "likely"
     return "weak"
+
+
+def pool_numeric_results(claims: list[dict]) -> list[dict]:
+    """Pool numeric claims sharing ``(s, p)`` and flag outliers vs. normal heterogeneity (I^2)."""
+    buckets: dict[tuple[str, str], list[tuple[float, dict]]] = defaultdict(list)
+    for c in claims:
+        m = _NUM_PREFIX.match(str(c.get("o_name") or c.get("o") or ""))
+        if m:
+            buckets[(c.get("s", ""), c.get("p", ""))].append((float(m.group(1)), c))
+    pooled: list[dict] = []
+    for (s, p), items in buckets.items():
+        if len(items) < 2:
+            continue
+        vals = sorted(v for v, _ in items)
+        mean = sum(vals) / len(vals)
+        var = sum((v - mean) ** 2 for v in vals) / max(len(vals) - 1, 1)
+        std = math.sqrt(var)
+        median = vals[len(vals) // 2]
+        devs = sorted(abs(v - median) for v in vals)
+        mad = devs[len(devs) // 2]
+        outliers = [
+            {"o": c.get("o_name") or c.get("o"), "value": v, "support": c.get("support", [])}
+            for v, c in items
+            if abs(v - median) > max(3.0 * mad, 0.2 * abs(median), 1e-6)
+        ]
+        # Simple I^2 proxy: relative spread vs mean
+        cv = std / max(abs(mean), 1e-6)
+        i2 = round(min(1.0, cv / (cv + 0.05)), 4)
+        pooled.append(
+            {
+                "s": s,
+                "s_name": items[0][1].get("s_name", s),
+                "p": p,
+                "n": len(vals),
+                "pooled_mean": round(mean, 4),
+                "std": round(std, 4),
+                "i2": i2,
+                "outliers": outliers,
+            }
+        )
+    return pooled
+
+
+def rank_by_eig(claims: list[dict], top: int = 10) -> list[dict]:
+    """Rank claims by Expected Information Gain (high entropy + low evidence count first)."""
+    ranked = []
+    for c in claims:
+        p = min(max(float(c.get("p_true", 0.5)), 1e-6), 1 - 1e-6)
+        entropy = -(p * math.log2(p) + (1 - p) * math.log2(1 - p))
+        n_ev = len(c.get("support", [])) + len(c.get("against", []))
+        eig = entropy / math.sqrt(1.0 + n_ev)
+        ranked.append({**c, "eig": round(eig, 4)})
+    ranked.sort(key=lambda x: -x["eig"])
+    return ranked[:top]

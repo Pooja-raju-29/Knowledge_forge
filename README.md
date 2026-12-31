@@ -84,14 +84,16 @@ sources -> extractor -> quads -> entity resolution -> truth discovery -> claims 
 | Graph analysis | PageRank, communities (label propagation), bridge entities, central-but-shaky entities, and two-level retrieval (entity-local plus community-global) for grounded answers. | `research/analysis.py` |
 | Bundles | Export the graph as one portable file (quads, provenance, short quotes, no source text) with a licence field, import it idempotently, and namespace it by prefix. Meant for sharing graphs the way you share code. Also N-Quads export for RDF tools. | `research/bundle.py` |
 | arXiv | Search and add papers (abstract level) through the guarded fetcher, spaced to arXiv's one-request-per-three-seconds rule. | `research/arxiv.py` |
+| Section parser | Section-aware text & PDF splitting (with table extraction and character offsets), inline abbreviation pairing (`Graph Neural Network (GNN)`), and paper self-reference resolution. | `research/parser.py` |
+| Research UI (POC) | **Research** tab for arXiv search/add, extractor selection, claim belief inspection, contested claims, entity merges, and graph Q&A. | `templates/index.html`, `static/research.js` |
+| E2E Benchmark | Single-command CPU benchmark harness (`python -m benchmarks.e2e.run`) over a seed gold set (`gold_v0.jsonl`) and downloadable ~32-source corpus (`fetch_corpus.py`). | `benchmarks/e2e/` |
 | MCP server | `python -m knowledge_forge.mcp_server` exposes search, extract, contested claims, entity dossiers, retrieval, links between entities and a graph overview to Claude, Cursor or any MCP client (`pip install mcp`). | `mcp_server.py` |
 
 API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, export, bundle/export, bundle/import, arxiv/search, arxiv/add, clear}`.
 
-**What to trust.** Probabilities rank what to check first; they are not ground truth. Extraction quality bounds
-everything after it (pattern output is flagged and low-confidence), sources are treated as independent (copying
-is only partly handled), and none of this has been evaluated on a benchmark yet. There is no research UI yet; use
-the API or MCP. The local-model path is tested with a stand-in predictor, not with GLiNER itself.
+**What to trust & current status.** Probabilities rank what to check first; they are not ground truth. Extraction quality bounds
+everything after it (on `benchmarks/e2e/gold_v0.jsonl`, the `pattern` baseline extracts 0 quads on scientific text, motivating our upcoming CPU-friendly `forge-extract` model), sources are treated as independent (copying
+is only partly handled), and the Research UI tab is a POC. Want to help build M1–M5 (`forge-extract`, FAISS resolution, numeric pooling, tutor bridge)? See [Fresh Contributor Issues](docs/CONTRIBUTOR_ISSUES.md).
 
 ## Legacy tools (still available)
 

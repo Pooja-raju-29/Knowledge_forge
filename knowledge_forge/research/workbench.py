@@ -88,7 +88,9 @@ def analyze(sources: set[str] | None = None) -> dict:
     out["conflicts"] = [g for g in out["conflicts"] if contested[(g["s"], g["p"], g["time"])]]
     result = {"entities": res["entities"], "claims": out["claims"], "conflicts": out["conflicts"],
               "sources": out["sources"], "merges": res["merges"], "ambiguous": res["ambiguous"],
-              "lookup": res["lookup"], "quads": len(qs), "fallback_quads": sum(q["fallback"] for q in qs)}
+              "variants": res.get("variants", []), "numeric_pools": truth.pool_numeric_results(out["claims"]),
+              "eig_queue": truth.rank_by_eig(out["claims"], top=10), "lookup": res["lookup"],
+              "quads": len(qs), "fallback_quads": sum(q["fallback"] for q in qs)}
     _cache.clear()
     _cache[key] = result
     return result
@@ -151,6 +153,26 @@ def best_path(result: dict, a: str, b: str, min_p: float = 0.3, max_hops: int = 
         node = u
     steps.reverse()
     return {"from": ea["name"], "to": eb["name"], "steps": steps, "p": round(math.exp(-dist[eb["id"]]), 4)}
+
+
+def export_tutor_prerequisites(result: dict, min_p: float = 0.5) -> list[tuple[str, str]]:
+    """M5 bridge: export ``(concept, prerequisite)`` pairs from resolved research claims for the legacy tutor."""
+    edges: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for c in result.get("claims", []):
+        if c.get("p_true", 0.0) < min_p:
+            continue
+        p = c.get("p", "")
+        if p == "requires":
+            pair = (c["s_name"], c["o_name"])
+        elif p == "prerequisite_of":
+            pair = (c["o_name"], c["s_name"])
+        else:
+            continue
+        if pair[0] != pair[1] and pair not in seen:
+            seen.add(pair)
+            edges.append(pair)
+    return edges
 
 
 def _iri(kind: str, text: str) -> str:

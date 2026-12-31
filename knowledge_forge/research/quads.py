@@ -35,6 +35,10 @@ PREDICATES: dict[str, tuple[str, ...]] = {
     "cites": ("cites", "references"),
     "supports": ("supports", "confirms", "corroborates", "provides evidence for"),
     "contradicts": ("contradicts", "disputes", "refutes", "challenges"),
+    "evaluates_on": ("evaluates on", "evaluated on", "tested on", "benchmarked on"),
+    "extends": ("extends", "builds on", "generalizes"),
+    "variant_of": ("variant of", "version of"),
+    "defines": ("defines", "is defined as"),
 }
 # A subject has at most one object for these (at a given time), so different objects compete.
 FUNCTIONAL = frozenset({"born_in", "died_in", "founded_in", "capital_of", "headquartered_in", "published_in"})
@@ -120,7 +124,8 @@ def extraction_prompt(context: str, max_quads: int) -> str:
     )
 
 
-_NP = r"(?:[A-Z][\w\-']+(?:\s+(?:of|the|de|and)?\s*[A-Z][\w\-']+){0,3})"
+_NP = r"(?:(?:[Tt]he\s+)?[A-Z][\w\-+']+(?:\s+(?:of|the|de|and|model)?\s*[A-Z0-9][\w\-+']+){0,4})"
+_OBJ = r"(?:[A-Za-z0-9][\w\-+']+(?:\s+(?!on\b|in\b|for\b|with\b|using\b)[A-Za-z0-9][\w\-+']+){0,4})"
 _PATTERNS = [
     (re.compile(rf"^(?P<s>{_NP}) (?:was|is) born in (?P<o>{_NP})"), "born_in"),
     (re.compile(rf"^(?P<s>{_NP}) (?:died|passed away) in (?P<o>{_NP})"), "died_in"),
@@ -128,17 +133,25 @@ _PATTERNS = [
     (re.compile(rf"^(?P<s>{_NP}) founded (?P<o>{_NP})"), "founded"),
     (re.compile(rf"^(?P<s>{_NP}) (?:is|was) the capital of (?P<o>{_NP})"), "capital_of"),
     (re.compile(rf"^(?P<s>{_NP}) (?:is|are) (?:located|based|situated) in (?P<o>{_NP})"), "located_in"),
+    (re.compile(rf"^(?P<s>{_NP}) (?:is|are) a prerequisite for (?P<o>{_OBJ})(?:\s+(?:on|in|for)\b|[.,;]|$)"),
+     "prerequisite_of"),
+    (re.compile(rf"^(?P<s>{_NP}) (?:achieves|reaches|obtains) (?P<o>\d+(?:\.\d+)?%?(?:\s+[A-Za-z0-9\-]+)?)"),
+     "achieves"),
     (re.compile(rf"^(?P<s>{_NP}) (?:is|was) (?:a|an) (?P<o>[a-z][\w\- ]{{2,40}}?)(?:[.,;]| that | which | who |$)"),
      "is_a"),
-    (re.compile(rf"^(?P<s>{_NP}) (?P<v>causes|requires|enables|uses|improves|defeated|wrote|cites|contradicts"
-                rf"|supports) (?P<o>{_NP})"), None),
+    (re.compile(rf"^(?P<s>{_NP}) (?P<v>causes|requires|enables|uses|improves|outperforms|extends|approximates|"
+                rf"introduces|relies on|defeated|wrote|cites|contradicts|supports) (?P<o>{_OBJ})"
+                rf"(?:\s+(?:on|in|for|with|using)\b|[.,;]|$)"), None),
 ]
 
 
 def heuristic_quads(passages: dict[int, dict]) -> list[dict]:
-    """Pattern fallback for when no model is available. Low confidence, flagged ``fallback``."""
+    """Pattern + table fallback for when no model is available. Low confidence, flagged ``fallback``."""
+    from knowledge_forge.research import parser as _parser
+
     out: list[dict] = []
     for p in passages.values():
+        out.extend(_parser.extract_table_quads(p["text"], p["source"], p["id"]))
         for sent in studio.sentences(p["text"]):
             for rx, pred in _PATTERNS:
                 m = rx.match(sent)
