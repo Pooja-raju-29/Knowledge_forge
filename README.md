@@ -1,8 +1,10 @@
 # KnowledgeForge
 
-**An open-source, local-first tutor for anything you want to learn.** Point it at your own sources and it
-plans what to study next, teaches it in short cited lessons, checks you, and schedules reviews. The curriculum
-graph, the teaching decisions and your learning data are all yours to inspect, edit and take elsewhere.
+**An open-source, local-first research workbench.** Point it at papers, pages, transcripts and notes. It
+extracts what each source claims as quads, resolves which mentions are the same entity, and uses Bayesian truth
+discovery to say how likely each claim is and how far to trust each source. The graph is yours to inspect,
+export, share and query from your own tools (including over MCP). The original [tutor](#how-the-tutor-works)
+(study plans, lessons, spaced review, calm mode) is still here and reads the same graph.
 
 [![CI](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml/badge.svg)](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
@@ -64,6 +66,32 @@ Single container, local FAISS store, no Qdrant/Redis:
 docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 -e VECTOR_STORE=local -e GEMINI_API_KEY=your-key knowledge-forge
 ```
 
+## Research workbench (experimental)
+
+```
+sources -> extractor -> quads -> entity resolution -> truth discovery -> claims with probabilities
+(pdf, web,   pattern |    (s, p, o +    explainable merges    Accu-style Bayesian       evidence, disputes,
+ arXiv, ...)  NER | LLM    source, quote,                       fusion, source             communities, search,
+                           time, negation)                      reliability                export, MCP
+```
+
+| Stage | What it does | Where |
+|---|---|---|
+| Extractors | `pattern` (no model), `llm` (Gemini or Ollama), `ner` (a small local entity model such as GLiNER on CPU, relations from the words between mentions), `hybrid` (cheap first, stronger only where the first found nothing). **Bring your own:** pass any `predictor(text, labels)` or publish an entry point in the `knowledge_forge.extractors` group. | `research/extractors.py` |
+| Entity resolution | Blocks on rare tokens, scores names (acronyms, initials, containment, spelling), adds shared-context evidence, refuses cross-type merges, and reports ambiguous names instead of guessing. Every merge keeps its score and reason. | `research/resolve.py` |
+| Truth discovery | Accu-style Bayesian voting: competing values for one-valued predicates (born in, capital of) split probability; other claims accumulate log-odds from supporters and deniers. Source reliability is re-estimated from the claims it makes, with a Beta prior so a source cannot vouch for itself. | `research/truth.py` |
+| Graph analysis | PageRank, communities (label propagation), bridge entities, central-but-shaky entities, and two-level retrieval (entity-local plus community-global) for grounded answers. | `research/analysis.py` |
+| Bundles | Export the graph as one portable file (quads, provenance, short quotes, no source text) with a licence field, import it idempotently, and namespace it by prefix. Meant for sharing graphs the way you share code. Also N-Quads export for RDF tools. | `research/bundle.py` |
+| arXiv | Search and add papers (abstract level) through the guarded fetcher, spaced to arXiv's one-request-per-three-seconds rule. | `research/arxiv.py` |
+| MCP server | `python -m knowledge_forge.mcp_server` exposes search, extract, contested claims, entity dossiers, retrieval, links between entities and a graph overview to Claude, Cursor or any MCP client (`pip install mcp`). | `mcp_server.py` |
+
+API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, export, bundle/export, bundle/import, arxiv/search, arxiv/add, clear}`.
+
+**What to trust.** Probabilities rank what to check first; they are not ground truth. Extraction quality bounds
+everything after it (pattern output is flagged and low-confidence), sources are treated as independent (copying
+is only partly handled), and none of this has been evaluated on a benchmark yet. There is no research UI yet; use
+the API or MCP. The local-model path is tested with a stand-in predictor, not with GLiNER itself.
+
 ## Features
 
 - **Learn (proactive tutor):** instead of waiting for a question, the Learn tab plans your next 20–45 minute block. It builds a prerequisite order over the concepts in your sources, tracks how well you know each one, and picks due reviews first, then gaps under topics you keep missing, then new topics once what they build on is in place. Each lesson is short on purpose (a goal, an explanation capped at 60–120 words with `[n]` citations, one example and three questions). "Go deeper" gives a longer version only when you ask. See [How the tutor works](#how-the-tutor-works).
@@ -108,9 +136,13 @@ flowchart LR
 | `knowledge_forge/packs.py` | Domain packs: validate, list, install, export and import |
 | `knowledge_forge/belief.py` | Bayesian reasoning over the prerequisite graph: evidence spreading, root cause of a miss, probes, calm mode |
 | `knowledge_forge/anki_import.py` | Reads an Anki `.apkg` deck into plain study text |
+| `knowledge_forge/research/` | Research workbench: extractors, entity resolution, truth discovery, graph analysis, bundles, arXiv |
+| `knowledge_forge/mcp_server.py` | MCP server over the workbench |
 | `knowledge_forge/ollama.py` | Local generation and embeddings through Ollama (`LLM_PROVIDER=ollama`) |
 
 ## How the tutor works
+*(The tutor is the original app, kept as a study mode on the same graph.)*
+
 
 1. **Study path.** The knowledge graph's concepts (dates are skipped) are sent to the model, which lists the direct prerequisites of each one. Names it invents are dropped, cycles are broken, and the result is a topological order. Without the model, edge labels such as "is based on", "requires" or "enables" give the order.
 2. **Learner model.** Each answer updates that concept's mastery with Bayesian Knowledge Tracing; a lucky guess on a 4-option question counts for less than a correct written answer. Finishing a lesson schedules the next review with SM-2. Progress is one JSON file per learner under `DATA_DIR/learners/`, keyed by an id the browser keeps in localStorage. There are no accounts, so anyone with that id can see or reset the progress.

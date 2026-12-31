@@ -1,0 +1,172 @@
+"""The research workbench: extract -> resolve -> believe, plus the questions a researcher asks of the result."""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import math
+import re
+from collections import defaultdict
+
+from knowledge_forge.research import extractors, resolve, store, truth
+from knowledge_forge.research import quads as quads_mod
+
+_cache: dict = {}
+
+
+def reset_cache() -> None:
+    _cache.clear()
+
+
+def passages_from_kb(kb, sources: set[str] | None = None) -> list[dict]:
+    """Chunks as numbered passages with a stable content hash (so unchanged text is never re-extracted)."""
+    seen: dict[str, int] = defaultdict(int)
+    out = []
+    for c in kb.list_chunks():
+        if sources and c["source"] not in sources:
+            continue
+        seen[c["source"]] += 1
+        text = c["text"]
+        h = hashlib.sha1(f"{c['source']}\x00{text}".encode()).hexdigest()
+        out.append({"id": f"{c['source']}#{seen[c['source']]}", "source": c["source"],
+                    "source_type": c.get("source_type", "text"), "text": text, "hash": h})
+    return out
+
+
+def run_extraction(passages: list[dict], extractor, *, refresh: bool = False, limit: int = 200) -> dict:
+    known = set() if refresh else store.known_hashes()
+    todo = [p for p in passages if p["hash"] not in known][:limit]
+    if not todo:
+        return {"new_passages": 0, "skipped": len(passages), "quads": 0, "extractor": extractor.name,
+                "empty_passages": 0}
+    quads, stats = extractors.run(todo, extractor)
+    by_pid = {p["id"]: p for p in todo}
+    fb = {q["passage"] for q in quads if q["fallback"]}
+    rows = [{**p, "fallback": p["id"] in fb} for p in todo]
+    store.add(rows, [q for q in quads if q["passage"] in by_pid], {p["source"]: p["source_type"] for p in todo})
+    _cache.clear()
+    return {"new_passages": len(todo), "skipped": len(passages) - len(todo), "quads": len(quads),
+            "extractor": stats["extractor"], "empty_passages": stats["empty_passages"]}
+
+
+def analyze(sources: set[str] | None = None) -> dict:
+    key = (store.version(), frozenset(sources) if sources else None)
+    if key in _cache:
+        return _cache[key]
+    qs = store.all_quads(sources)
+    mentions = [{"name": q[k], "type": q[t], "source": q["source"]}
+                for q in qs for k, t in (("s", "s_type"), ("o", "o_type"))]
+    nb: dict[str, set[str]] = defaultdict(set)
+    for q in qs:
+        a, b = resolve.fold(q["s"]), resolve.fold(q["o"])
+        nb[a].add(b)
+        nb[b].add(a)
+    res = resolve.resolve(mentions, nb)
+    ents = {e["id"]: e for e in res["entities"]}
+    claims = []
+    for q in qs:
+        s, o = res["lookup"].get(resolve.fold(q["s"])), res["lookup"].get(resolve.fold(q["o"]))
+        if s and o and s != o:
+            claims.append({"s": s, "p": q["p"], "o": o,
+                           "time": "" if q["p"] in quads_mod.TIME_INVARIANT else q["time"], "negated": q["negated"],
+                           "conf": q["conf"], "source": q["source"], "quote": q["quote"], "passage": q["passage"]})
+    stypes = store.source_types()
+    priors = {s: truth.source_prior(stypes.get(s, "")) for s in {c["source"] for c in claims}}
+    out = truth.discover(claims, priors)
+    contested = {(g["s"], g["p"], g["time"]): g["values"][1]["p_true"] >= truth.CONTESTED_MIN for g in out["conflicts"]}
+    evidence: dict[tuple, list[dict]] = defaultdict(list)
+    for c in claims:
+        evidence[(c["s"], c["p"], c["o"], c["time"])].append(
+            {"source": c["source"], "passage": c["passage"], "quote": c["quote"], "negated": c["negated"]})
+    for c in out["claims"]:
+        c["status"] = truth.status(c["p_true"], c["functional"] and contested.get((c["s"], c["p"], c["time"]), False))
+        c["evidence"] = evidence[(c["s"], c["p"], c["o"], c["time"])]
+        c["s_name"], c["o_name"] = ents[c["s"]]["name"], ents[c["o"]]["name"]
+    for g in out["conflicts"]:
+        g["s_name"] = ents[g["s"]]["name"]
+        for v in g["values"]:
+            v["o_name"] = ents[v["o"]]["name"]
+    out["conflicts"] = [g for g in out["conflicts"] if contested[(g["s"], g["p"], g["time"])]]
+    result = {"entities": res["entities"], "claims": out["claims"], "conflicts": out["conflicts"],
+              "sources": out["sources"], "merges": res["merges"], "ambiguous": res["ambiguous"],
+              "lookup": res["lookup"], "quads": len(qs), "fallback_quads": sum(q["fallback"] for q in qs)}
+    _cache.clear()
+    _cache[key] = result
+    return result
+
+
+def find_entity(result: dict, name: str) -> dict | None:
+    eid = result["lookup"].get(resolve.fold(name))
+    if eid:
+        return next(e for e in result["entities"] if e["id"] == eid)
+    best, score = None, 0.0
+    for e in result["entities"]:
+        for form in [e["name"], *e["aliases"]]:
+            s, _ = resolve.similarity(name, form)
+            if s > score:
+                best, score = e, s
+    return best if score >= 0.8 else None
+
+
+def dossier(result: dict, name: str) -> dict | None:
+    e = find_entity(result, name)
+    if not e:
+        return None
+    mine = [c for c in result["claims"] if e["id"] in (c["s"], c["o"])]
+    return {"entity": e, "claims": mine,
+            "conflicts": [g for g in result["conflicts"] if g["s"] == e["id"]],
+            "neighbors": sorted({c["o_name"] if c["s"] == e["id"] else c["s_name"] for c in mine})}
+
+
+def best_path(result: dict, a: str, b: str, min_p: float = 0.3, max_hops: int = 5) -> dict | None:
+    """Most believable chain of claims linking two entities (maximises the product of claim probabilities)."""
+    ea, eb = find_entity(result, a), find_entity(result, b)
+    if not ea or not eb or ea["id"] == eb["id"]:
+        return None
+    adj: dict[str, list] = defaultdict(list)
+    for c in result["claims"]:
+        if c["p_true"] >= min_p:
+            adj[c["s"]].append((c["o"], c))
+            adj[c["o"]].append((c["s"], c))
+    dist = {ea["id"]: 0.0}
+    prev: dict[str, tuple[str, dict]] = {}
+    heap = [(0.0, 0, ea["id"])]
+    while heap:
+        d, hops, u = heapq.heappop(heap)
+        if u == eb["id"]:
+            break
+        if d > dist.get(u, math.inf) or hops >= max_hops:
+            continue
+        for v, c in adj[u]:
+            nd = d - math.log(max(c["p_true"], 1e-6))
+            if nd < dist.get(v, math.inf):
+                dist[v] = nd
+                prev[v] = (u, c)
+                heapq.heappush(heap, (nd, hops + 1, v))
+    if eb["id"] not in prev:
+        return None
+    steps, node = [], eb["id"]
+    while node != ea["id"]:
+        u, c = prev[node]
+        steps.append({"from": next(e["name"] for e in result["entities"] if e["id"] == u), "claim": c})
+        node = u
+    steps.reverse()
+    return {"from": ea["name"], "to": eb["name"], "steps": steps, "p": round(math.exp(-dist[eb["id"]]), 4)}
+
+
+def _iri(kind: str, text: str) -> str:
+    return f"<urn:kf:{kind}/" + re.sub(r"[^A-Za-z0-9_.~-]+", "_", text.strip())[:120] + ">"
+
+
+def to_nquads(result: dict, min_p: float = 0.0) -> str:
+    """Resolved claims as N-Quads: subject, predicate, object, graph = the asserting source.
+    Denials are left out. ``min_p`` keeps only claims believed at least that strongly."""
+    names = {e["id"]: e["name"] for e in result["entities"]}
+    lines = []
+    for c in result["claims"]:
+        if c["p_true"] < min_p:
+            continue
+        s, p, o = _iri("entity", names[c["s"]]), _iri("p", c["p"]), _iri("entity", names[c["o"]])
+        for ev in c["evidence"]:
+            if not ev["negated"]:
+                lines.append(f"{s} {p} {o} {_iri('source', ev['source'])} .")
+    return "\n".join(lines) + ("\n" if lines else "")

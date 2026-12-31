@@ -86,6 +86,11 @@ from knowledge_forge.prompts import (
     summary_prompt,
     tool_prompt,
 )
+from knowledge_forge.research import analysis as research_analysis
+from knowledge_forge.research import arxiv as research_arxiv
+from knowledge_forge.research import bundle as research_bundle
+from knowledge_forge.research import extractors, workbench
+from knowledge_forge.research import store as research_store
 from knowledge_forge.search import search as search_kb
 
 logger = logging.getLogger("knowledgeforge")
@@ -353,6 +358,15 @@ def _opt_int(data: dict, key: str, default: int, lo: int, hi: int) -> int:
     return value
 
 
+def _opt_float(data: dict, key: str, default: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    v = data.get(key, default)
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise ValidationError(f"{key} must be a number.") from None
+    return min(hi, max(lo, v))
+
+
 def _opt_bool(data: dict, key: str, default: bool) -> bool:
     value = data.get(key, default)
     if not isinstance(value, bool):
@@ -578,6 +592,162 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
     def clear_data():
         get_kb().clear()
         return jsonify({"success": True, "message": "Knowledge base cleared."})
+
+    # -- Research workbench: quads, entity resolution, Bayesian claim beliefs --
+    def _research_scope(data) -> set[str] | None:
+        return _studio_scope(get_kb(), data)
+
+    @route("/api/research/extract", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_extract():
+        """Extract quads from the loaded sources. Unchanged passages are skipped unless ``refresh``."""
+        data = _json_body()
+        k = get_kb()
+        _need_content(k)
+        name = _opt_str(data, "extractor", 40) or "auto"
+        if not _opt_bool(data, "use_model", True):
+            name = "pattern"
+        gen = None
+        if name in ("llm", "auto", "hybrid") and get_settings().model_configured:
+            gen = lambda prompt: generate_content(prompt, system=SYSTEM_INSTRUCTION, json_mode=True)  # noqa: E731
+        try:
+            extractor = extractors.build(name, generate=gen, model=_opt_str(data, "ner_model", 200))
+        except extractors.ExtractorUnavailable as exc:
+            raise ValidationError(str(exc)) from exc
+        passages = workbench.passages_from_kb(k, _research_scope(data))
+        stats = workbench.run_extraction(passages, extractor, refresh=_opt_bool(data, "refresh", False),
+                                         limit=_opt_int(data, "limit", 200, 1, 2000))
+        return jsonify({"success": True, **stats})
+
+    @route("/api/research/extractors", methods=("GET",))
+    @api_endpoint
+    def research_extractors():
+        return jsonify({"success": True, "extractors": extractors.available()})
+
+    def _analysis(data):
+        res = workbench.analyze(_research_scope(data))
+        if not res["claims"]:
+            raise NotFoundError("No claims yet. Run extraction on your sources first.")
+        return res
+
+    @route("/api/research/analyze", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_analyze():
+        data = _json_body()
+        res = _analysis(data)
+        top = _opt_int(data, "top", 50, 1, 500)
+        return jsonify({"success": True, "quads": res["quads"], "fallback_quads": res["fallback_quads"],
+                        "entities": res["entities"][:top], "claims": res["claims"][:top],
+                        "conflicts": res["conflicts"][:top], "sources": res["sources"], "merges": res["merges"][:top],
+                        "ambiguous": res["ambiguous"]})
+
+    @route("/api/research/graph", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_graph():
+        """Whole-graph analysis: centrality, communities, bridge entities, central-but-shaky entities."""
+        data = _json_body()
+        g_ = research_analysis.analyze_graph(_analysis(data), _opt_float(data, "min_p", research_analysis.MIN_P))
+        return jsonify({"success": True, **{k: v for k, v in g_.items() if k != "membership"}})
+
+    @route("/api/research/ask", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_ask():
+        """Retrieve claims for a question (entity-local plus community-global); answer from them when a model is set."""
+        data = _json_body()
+        res = _analysis(data)
+        question = _required_str(data, "question", "Question", 1000)
+        found = research_analysis.retrieve(res, research_analysis.analyze_graph(res), question,
+                                           _opt_int(data, "k", 12, 1, 50))
+        answer = None
+        if found["claims"] and _opt_bool(data, "answer", True) and get_settings().model_configured:
+            answer = generate_content(research_analysis.answer_prompt(question, found), system=SYSTEM_INSTRUCTION)
+        return jsonify({"success": True, "answer": answer, **found})
+
+    @route("/api/research/entity", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_entity():
+        data = _json_body()
+        res = _analysis(data)
+        d = workbench.dossier(res, _required_str(data, "name", "Entity", 200))
+        if not d:
+            raise NotFoundError("No entity by that name.")
+        return jsonify({"success": True, **d})
+
+    @route("/api/research/path", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_path():
+        data = _json_body()
+        res = _analysis(data)
+        found = workbench.best_path(res, _required_str(data, "a", "From", 200), _required_str(data, "b", "To", 200),
+                                    min_p=_opt_float(data, "min_p", 0.2))
+        if not found:
+            raise NotFoundError("No believable chain of claims links those two.")
+        return jsonify({"success": True, **found})
+
+    @route("/api/research/export", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_export():
+        """Resolved claims as N-Quads (graph = asserting source), importable into any RDF store."""
+        data = _json_body()
+        res = _analysis(data)
+        body = workbench.to_nquads(res, min_p=_opt_float(data, "min_p", 0.0))
+        return Response(body, media_type="application/n-quads",
+                        headers={"Content-Disposition": 'attachment; filename="knowledge_forge.nq"'})
+
+    @route("/api/research/arxiv/search", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_arxiv_search():
+        data = _json_body()
+        papers = research_arxiv.search(_required_str(data, "query", "Query", 300),
+                                       _opt_int(data, "max_results", 10, 1, 25),
+                                       _opt_str(data, "sort", 20) or "relevance")
+        return jsonify({"success": True, "papers": papers})
+
+    @route("/api/research/arxiv/add", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_arxiv_add():
+        """Add papers (by id or abs/pdf link) to the knowledge base as abstract-level sources."""
+        data = _json_body()
+        ids = _str_list(data, "ids", 25) or []
+        added = research_arxiv.add_to_kb(get_kb(), research_arxiv.lookup(ids))
+        if not added:
+            raise NotFoundError("Those papers had no abstract to add.")
+        return jsonify({"success": True, "added": added})
+
+    @route("/api/research/bundle/export", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_bundle_export():
+        """The extracted graph (quads, provenance and short quotes, no source text) as one shareable file."""
+        data = _json_body()
+        scope = _research_scope(data)
+        bundle = research_bundle.export_bundle(_opt_str(data, "title", 200) or "",
+                                               _opt_str(data, "description", 2000) or "",
+                                               _opt_str(data, "license", 80) or "", scope)
+        if not bundle["quads"]:
+            raise NotFoundError("No quads to export. Run extraction first.")
+        gz = _opt_bool(data, "gzip", False)
+        return Response(research_bundle.dumps(bundle, compress=gz),
+                        media_type="application/gzip" if gz else "application/json",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="graph.kfgraph.json{".gz" if gz else ""}"'})
+
+    @route("/api/research/bundle/import", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_bundle_import():
+        data = _json_body()
+        bundle = data.get("bundle")
+        if not isinstance(bundle, dict):
+            raise ValidationError("Send the bundle as JSON under the key 'bundle'.")
+        result = research_bundle.import_bundle(bundle, _opt_str(data, "prefix", 60) or "")
+        workbench.reset_cache()
+        return jsonify({"success": True, **result})
+
+    @route("/api/research/clear", methods=("POST",))
+    @api_endpoint
+    def research_clear():
+        research_store.clear()
+        workbench.reset_cache()
+        return jsonify({"success": True})
 
     # ── Ingestion ───────────────────────────────────────────────────────────
     @route("/api/add-content", methods=("POST",))
