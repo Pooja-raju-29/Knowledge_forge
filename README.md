@@ -25,7 +25,8 @@ teach you. KnowledgeForge does the opposite.
 | Your learning data | Locked in | Progress, graph, Anki cards and packs all export |
 | Content | Vendor-curated | Community domain packs anyone can fork and improve |
 | Where it runs | Their cloud | Your machine; fully offline with Ollama |
-| Conflicting sources | Blended into one answer | Flagged, with both passages cited |
+| Conflicting sources | Blended into one answer | Flagged, with a probability for each value and the sources behind it |
+| Claims | Fluent, unverifiable | Each one has a probability, its sources and short quotes, and you can export the lot |
 
 KnowledgeForge is a small FastAPI app for retrieval-augmented learning. You add sources (web pages, YouTube
 transcripts, pasted text, PDFs, Markdown, Anki decks, audio, video and images), then chat with them and get cited
@@ -91,6 +92,21 @@ API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, exp
 everything after it (pattern output is flagged and low-confidence), sources are treated as independent (copying
 is only partly handled), and none of this has been evaluated on a benchmark yet. There is no research UI yet; use
 the API or MCP. The local-model path is tested with a stand-in predictor, not with GLiNER itself.
+
+## Legacy tools (still available)
+
+KnowledgeForge started as a tutor. Everything below still works, unchanged, on the same sources and graph.
+They are maintained, but new work goes into the research workbench above.
+
+| Tool | Where |
+|---|---|
+| **Learn:** a planned 20-45 minute study block, short cited lessons, mastery tracking (BKT), spaced review (SM-2) | Learn tab, `/api/learn/*` |
+| **Calm mode:** at most three items, no streaks, interest-first, break prompts, graph-aware root-cause hints | Learn tab |
+| **Chat:** grounded answers with `[n]` citations, streaming, per-source scope | Chat tab |
+| **Study tools:** summary, quiz, flashcards (Anki export), flowcharts and mind maps, storyboard, study plan | Studio tabs |
+| **Concept graph:** entity and relation graph, glossary, timeline, "connect the dots", related sources | Graph tab, `/api/graph` |
+| **Domain packs:** installable curricula (statistics, linear algebra, ML, UPSC polity, paper reading) | `packs/` |
+| **Anki import:** study from an `.apkg` deck | File upload |
 
 ## Features
 
