@@ -10,7 +10,7 @@ import gzip
 import hashlib
 import io
 import json
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from knowledge_forge import __version__, studio
 from knowledge_forge.errors import ValidationError
@@ -29,7 +29,7 @@ def export_bundle(title: str = "", description: str = "", license_: str = "", so
     return {
         "format": FORMAT, "version": VERSION,
         "meta": {"title": title[:200], "description": description[:2000], "license": license_[:80],
-                 "created": datetime.now(UTC).isoformat(timespec="seconds"),
+                 "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "generator": f"knowledge-forge {__version__}"},
         "sources": [{"source": s, "type": stypes.get(s, "text")} for s in used],
         "quads": [{"s": q["s"], "p": q["p"], "o": q["o"], "s_type": q["s_type"], "o_type": q["o_type"],
