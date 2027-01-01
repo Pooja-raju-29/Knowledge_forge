@@ -43,6 +43,8 @@ def _openai_compat_generate(prompt: str, system: str | None = None, json_mode: b
     }
     if json_mode:
         body["response_format"] = {"type": "json_object"}
+    if "gpt-oss" in settings.openai_model:
+        body["reasoning_effort"] = "low"
     if settings.llm_max_output_tokens > 0:
         body["max_tokens"] = settings.llm_max_output_tokens
     resp = requests.post(

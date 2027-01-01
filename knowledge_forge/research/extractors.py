@@ -50,7 +50,7 @@ class PatternExtractor:
 class LLMExtractor:
     name = "llm"
 
-    def __init__(self, generate: Callable[[str], str], max_quads: int = 25) -> None:
+    def __init__(self, generate: Callable[[str], str], max_quads: int = 12) -> None:
         self.generate, self.max_quads = generate, max_quads
 
     def extract_batch(self, batch: dict[int, dict]) -> list[dict]:
