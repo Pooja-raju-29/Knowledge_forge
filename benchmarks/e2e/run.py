@@ -206,8 +206,8 @@ def run_benchmark(
         gen_fn = None
         if extractor_name in ("llm", "hybrid", "auto"):
             try:
-                from knowledge_forge.llm import generate as _llm_generate
-                gen_fn = _llm_generate
+                from knowledge_forge.llm import generate_content
+                gen_fn = lambda p: generate_content(p, json_mode=True)  # noqa: E731
             except Exception:  # noqa: BLE001
                 gen_fn = None
 

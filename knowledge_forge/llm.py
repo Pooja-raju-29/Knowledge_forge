@@ -28,18 +28,63 @@ def ensure_gemini_configured() -> None:
         raise ConfigurationError(MISSING_KEY_MESSAGE)
 
 
+def _openai_compat_generate(prompt: str, system: str | None = None, json_mode: bool = False) -> str:
+    import requests
+
+    settings = get_settings()
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    body: dict = {
+        "model": settings.openai_model,
+        "messages": messages,
+        "temperature": settings.llm_temperature,
+    }
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    if settings.llm_max_output_tokens > 0:
+        body["max_tokens"] = settings.llm_max_output_tokens
+    resp = requests.post(
+        f"{settings.openai_base_url}/chat/completions",
+        headers={"Authorization": f"Bearer {settings.openai_api_key}", "Content-Type": "application/json"},
+        json=body,
+        timeout=settings.gemini_timeout_seconds,
+    )
+    if resp.status_code == 400 and json_mode and "json_validate_failed" in resp.text:
+        body.pop("response_format", None)
+        resp = requests.post(
+            f"{settings.openai_base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {settings.openai_api_key}", "Content-Type": "application/json"},
+            json=body,
+            timeout=settings.gemini_timeout_seconds,
+        )
+    if resp.status_code >= 400:
+        raise LLMError(f"Provider error ({resp.status_code}): {resp.text[:200]}")
+    data = resp.json()
+    return (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+
+
 def generate_content(prompt: str, system: str | None = None, json_mode: bool = False) -> str:
     """Generate text with retries/backoff on the configured provider."""
     ensure_model_configured()
-    if get_settings().local_models:
+    settings = get_settings()
+    if settings.local_models:
         return gemini.with_retries(lambda: ollama.generate(prompt, system=system, json_mode=json_mode), "generation")
+    if settings.openai_compat:
+        return gemini.with_retries(
+            lambda: _openai_compat_generate(prompt, system=system, json_mode=json_mode), "generation"
+        )
     return gemini.generate(prompt, system=system, json_mode=json_mode)
 
 
 def stream_content(prompt: str, system: str | None = None) -> Iterator[str]:
     ensure_model_configured()
-    if get_settings().local_models:
+    settings = get_settings()
+    if settings.local_models:
         return ollama.generate_stream(prompt, system=system)
+    if settings.openai_compat:
+        return iter([generate_content(prompt, system=system)])
     return gemini.generate_stream(prompt, system=system)
 
 

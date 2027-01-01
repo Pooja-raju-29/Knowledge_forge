@@ -613,7 +613,7 @@ def validate_lesson(data, n_passages: int, cap: int) -> dict | None:
         if not text:
             continue
         if kind == "mcq":
-            opts = [studio.text_field(o, 200) for o in q["options"] if isinstance(o, (str, int, float))][:4]
+            opts = [studio.text_field(o, 200) for o in q["options"] if isinstance(o, str | int | float)][:4]
             ans = q.get("answer")
             if isinstance(ans, str) and ans.strip().isdigit():
                 ans = int(ans)
@@ -782,7 +782,7 @@ def grade(question: dict, given) -> dict:
         if not isinstance(d, dict):
             return None
         score = d.get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
+        if isinstance(score, bool) or not isinstance(score, int | float):
             if isinstance(d.get("correct"), bool):
                 score = 1.0 if d["correct"] else 0.0
             else:

@@ -97,7 +97,7 @@ def citation(n: int, passages: list[dict], snippet_chars: int = 240) -> dict | N
 
 def clean_citations(raw, n_passages: int, limit: int = 6) -> list[int]:
     """Valid, unique passage numbers from a model's ``citations`` field (ints, "3", "[3]")."""
-    if isinstance(raw, (int, str)):
+    if isinstance(raw, int | str):
         raw = [raw]
     if not isinstance(raw, list):
         return []
@@ -108,7 +108,7 @@ def clean_citations(raw, n_passages: int, limit: int = 6) -> list[int]:
         if isinstance(v, str):
             m = re.search(r"\d+", v)
             v = int(m.group()) if m else None
-        if isinstance(v, (int, float)) and 1 <= int(v) <= n_passages and int(v) not in out:
+        if isinstance(v, int | float) and 1 <= int(v) <= n_passages and int(v) not in out:
             out.append(int(v))
     return out[:limit]
 
@@ -117,7 +117,7 @@ def text_field(value, limit: int) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        value = str(value) if isinstance(value, (int, float)) else ""
+        value = str(value) if isinstance(value, int | float) else ""
     return " ".join(value.split())[:limit]
 
 

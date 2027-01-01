@@ -84,12 +84,13 @@ sources -> extractor -> quads -> entity resolution -> truth discovery -> claims 
 | Graph analysis | PageRank, communities (label propagation), bridge entities, central-but-shaky entities, and two-level retrieval (entity-local plus community-global) for grounded answers. | `research/analysis.py` |
 | Bundles | Export the graph as one portable file (quads, provenance, short quotes, no source text) with a licence field, import it idempotently, and namespace it by prefix. Meant for sharing graphs the way you share code. Also N-Quads export for RDF tools. | `research/bundle.py` |
 | arXiv | Search and add papers (abstract level) through the guarded fetcher, spaced to arXiv's one-request-per-three-seconds rule. | `research/arxiv.py` |
-| Section parser | Section-aware text & PDF splitting (with table extraction and character offsets), inline abbreviation pairing (`Graph Neural Network (GNN)`), and paper self-reference resolution. | `research/parser.py` |
-| Research UI (POC) | **Research** tab for arXiv search/add, extractor selection, claim belief inspection, contested claims, entity merges, and graph Q&A. | `templates/index.html`, `static/research.js` |
+| Section parser | Section-aware text & PDF splitting (with PyMuPDF table extraction, Unicode/numbered equation detection, and character offsets), Schwartz-Hearst abbreviation pairing (`natural language understanding (NLU)`), and paper self-reference resolution. Wired into PDF ingestion and `workbench.py`. | `research/parser.py`, `ingestion.py` |
+| Research UI | **Research** tab for arXiv search/add, extractor selection, interactive SVG claim graph with clickable entity dossiers, Bayesian modelling (source reliability, numeric meta-analysis $I^2$ pooling, EIG reading queue), and **Neo4j Cypher** / N-Quads exports. | `templates/index.html`, `static/research.js` |
+| Pluggable LLMs & Zero-Key Mode | Supports `gemini`, `ollama`, `groq`, `mistral`, and any `openai_compat` endpoint (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`). Works with **no API key** via BM25-only ingestion + `pattern` / table extraction. | `config.py`, `llm.py`, `knowledge_base.py` |
 | E2E Benchmark | Single-command CPU benchmark harness (`python -m benchmarks.e2e.run`) over a seed gold set (`gold_v0.jsonl`) and downloadable ~32-source corpus (`fetch_corpus.py`). | `benchmarks/e2e/` |
 | MCP server | `python -m knowledge_forge.mcp_server` exposes search, extract, contested claims, entity dossiers, retrieval, links between entities and a graph overview to Claude, Cursor or any MCP client (`pip install mcp`). | `mcp_server.py` |
 
-API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, export, bundle/export, bundle/import, arxiv/search, arxiv/add, clear}`.
+API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, export, bundle/export, bundle/import, arxiv/search, arxiv/add, clear}` (`export` supports `format="nquads"` and `format="cypher"` for Neo4j).
 
 **What to trust & current status.** Probabilities rank what to check first; they are not ground truth. Extraction quality bounds
 everything after it (on `benchmarks/e2e/gold_v0.jsonl`, the `pattern` baseline extracts 0 quads on scientific text, motivating our upcoming CPU-friendly `forge-extract` model), sources are treated as independent (copying

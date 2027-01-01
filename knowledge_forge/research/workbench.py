@@ -7,7 +7,7 @@ import math
 import re
 from collections import defaultdict
 
-from knowledge_forge.research import extractors, resolve, store, truth
+from knowledge_forge.research import extractors, parser, resolve, store, truth
 from knowledge_forge.research import quads as quads_mod
 
 _cache: dict = {}
@@ -26,6 +26,9 @@ def passages_from_kb(kb, sources: set[str] | None = None) -> list[dict]:
             continue
         seen[c["source"]] += 1
         text = c["text"]
+        title = (c.get("metadata") or {}).get("title") or ""
+        if title:
+            text = parser.resolve_self_references(text, title)
         h = hashlib.sha1(f"{c['source']}\x00{text}".encode()).hexdigest()
         out.append({"id": f"{c['source']}#{seen[c['source']]}", "source": c["source"],
                     "source_type": c.get("source_type", "text"), "text": text, "hash": h})
@@ -56,11 +59,14 @@ def analyze(sources: set[str] | None = None) -> dict:
     mentions = [{"name": q[k], "type": q[t], "source": q["source"]}
                 for q in qs for k, t in (("s", "s_type"), ("o", "o_type"))]
     nb: dict[str, set[str]] = defaultdict(set)
+    abbrs: dict[str, str] = {}
     for q in qs:
         a, b = resolve.fold(q["s"]), resolve.fold(q["o"])
         nb[a].add(b)
         nb[b].add(a)
-    res = resolve.resolve(mentions, nb)
+        if q.get("quote"):
+            abbrs.update(parser.extract_abbreviations(q["quote"]))
+    res = resolve.resolve(mentions, nb, abbreviations=abbrs)
     ents = {e["id"]: e for e in res["entities"]}
     claims = []
     for q in qs:
@@ -191,4 +197,37 @@ def to_nquads(result: dict, min_p: float = 0.0) -> str:
         for ev in c["evidence"]:
             if not ev["negated"]:
                 lines.append(f"{s} {p} {o} {_iri('source', ev['source'])} .")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _cypher_str(value: str) -> str:
+    return "'" + str(value or "").replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def to_cypher(result: dict, min_p: float = 0.0) -> str:
+    """Export resolved entities, Bayesian claims, and ``variant_of`` edges as idempotent Neo4j Cypher."""
+    lines: list[str] = []
+    for e in result.get("entities", []):
+        lines.append(
+            f"MERGE (n:Entity {{id: {_cypher_str(e['id'])}}}) "
+            f"SET n.name = {_cypher_str(e['name'])}, n.type = {_cypher_str(e.get('type', 'Other'))}, "
+            f"n.mentions = {int(e.get('mentions', 1))};"
+        )
+    for c in result.get("claims", []):
+        if c.get("p_true", 0.0) < min_p:
+            continue
+        rel = re.sub(r"[^A-Za-z0-9_]", "_", c.get("p", "RELATED").upper()) or "RELATED"
+        srcs = ", ".join(_cypher_str(s) for s in c.get("support", []))
+        lines.append(
+            f"MATCH (a:Entity {{id: {_cypher_str(c['s'])}}}), (b:Entity {{id: {_cypher_str(c['o'])}}}) "
+            f"MERGE (a)-[r:{rel} {{predicate: {_cypher_str(c['p'])}}}]->(b) "
+            f"SET r.p_true = {float(c['p_true'])}, r.status = {_cypher_str(c.get('status', ''))}, "
+            f"r.sources = [{srcs}];"
+        )
+    for v in result.get("variants", []):
+        lines.append(
+            f"MERGE (a:Entity {{name: {_cypher_str(v['from'])}}}) "
+            f"MERGE (b:Entity {{name: {_cypher_str(v['to'])}}}) "
+            f"MERGE (a)-[:VARIANT_OF]->(b);"
+        )
     return "\n".join(lines) + ("\n" if lines else "")

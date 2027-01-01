@@ -347,7 +347,7 @@ def _opt_int(data: dict, key: str, default: int, lo: int, hi: int) -> int:
     value = data.get(key, default)
     if value is None:
         return default
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         raise ValidationError(f"'{key}' must be a number.")
     try:
         value = int(value)
@@ -639,7 +639,9 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         return jsonify({"success": True, "quads": res["quads"], "fallback_quads": res["fallback_quads"],
                         "entities": res["entities"][:top], "claims": res["claims"][:top],
                         "conflicts": res["conflicts"][:top], "sources": res["sources"], "merges": res["merges"][:top],
-                        "ambiguous": res["ambiguous"]})
+                        "ambiguous": res["ambiguous"], "variants": res.get("variants", [])[:top],
+                        "numeric_pools": res.get("numeric_pools", [])[:top],
+                        "eig_queue": res.get("eig_queue", [])[:10]})
 
     @route("/api/research/graph", methods=("POST",))
     @api_endpoint(limited=True)
@@ -687,10 +689,16 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
     @route("/api/research/export", methods=("POST",))
     @api_endpoint(limited=True)
     def research_export():
-        """Resolved claims as N-Quads (graph = asserting source), importable into any RDF store."""
+        """Resolved claims as N-Quads (default) or Neo4j Cypher (``format='cypher'``)."""
         data = _json_body()
         res = _analysis(data)
-        body = workbench.to_nquads(res, min_p=_opt_float(data, "min_p", 0.0))
+        fmt = (_opt_str(data, "format", 20) or "nquads").lower()
+        min_p = _opt_float(data, "min_p", 0.0)
+        if fmt == "cypher":
+            body = workbench.to_cypher(res, min_p=min_p)
+            return Response(body, media_type="text/plain; charset=utf-8",
+                            headers={"Content-Disposition": 'attachment; filename="knowledge_forge.cypher"'})
+        body = workbench.to_nquads(res, min_p=min_p)
         return Response(body, media_type="application/n-quads",
                         headers={"Content-Disposition": 'attachment; filename="knowledge_forge.nq"'})
 
@@ -1041,7 +1049,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             entities = {}
         clean = {
             str(cat)[:40]: sorted(
-                {str(e).strip()[:120] for e in items if isinstance(e, (str, int, float)) and str(e).strip()}
+                {str(e).strip()[:120] for e in items if isinstance(e, str | int | float) and str(e).strip()}
             )
             for cat, items in entities.items()
             if isinstance(items, list)
@@ -1308,7 +1316,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         s = learning.record_answer(state, cid, result["correct"], q["type"], str(q.get("question", "")),
                                    str(data.get("given", "")), missing=result.get("missing"))
         ms = data.get("ms")
-        ms = float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 < ms < 3_600_000 else None
+        ms = float(ms) if isinstance(ms, int | float) and not isinstance(ms, bool) and 0 < ms < 3_600_000 else None
         load = belief.update_load(state, result["correct"], ms)
         spread, causes = [], []
         try:

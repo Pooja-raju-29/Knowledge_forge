@@ -76,3 +76,42 @@ def test_forge_extract_no_silent_download(tmp_path) -> None:
     assert ext.is_ready() is False
     with pytest.raises(WeightsNotFoundError):
         ext.load()
+
+
+def test_to_cypher_and_zero_key_kb(tmp_path, monkeypatch) -> None:
+    from knowledge_forge.config import get_settings
+    from knowledge_forge.knowledge_base import KnowledgeBase
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    get_settings.cache_clear()
+    try:
+        kb = KnowledgeBase()
+        added = kb.add_chunks(
+            [
+                "Longformer outperforms RoBERTa on WikiHop.",
+                "FlashAttention speeds up Transformer training.",
+                "Performer uses FAVOR+ random features.",
+            ],
+            "arxiv:2004.05150",
+            "arxiv",
+        )
+        assert added == 3
+        hits = kb.scored_candidates("Longformer")
+        assert len(hits) == 1
+    finally:
+        get_settings.cache_clear()
+
+    cypher = workbench.to_cypher(
+        {
+            "entities": [{"id": "e1", "name": "Longformer", "type": "Method", "mentions": 2}],
+            "claims": [
+                {"s": "e1", "p": "improves", "o": "e1", "p_true": 0.85, "status": "well supported", "support": ["s1"]}
+            ],
+            "variants": [{"from": "BERT-base", "to": "BERT"}],
+        }
+    )
+    assert "MERGE (n:Entity" in cypher
+    assert ":IMPROVES" in cypher
+    assert "[:VARIANT_OF]" in cypher
