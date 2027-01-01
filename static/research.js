@@ -98,6 +98,14 @@
     }
 
     const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, width: "100%", height: "380", class: "kf-res-svg" });
+    const defs = svgEl("defs", {});
+    const marker = svgEl("marker", {
+      id: "kf-arrow", viewBox: "0 0 10 10", refX: "18", refY: "5",
+      markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse",
+    });
+    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "currentColor", "fill-opacity": "0.65" }));
+    defs.appendChild(marker);
+    svg.appendChild(defs);
     const rootG = svgEl("g", {});
     svg.appendChild(rootG);
 
@@ -123,6 +131,7 @@
         stroke: color,
         "stroke-width": String(isHi ? 3.5 : 1 + (c.p_true || 0.3) * 1.8),
         "stroke-opacity": isHi ? "1" : "0.65",
+        "marker-end": "url(#kf-arrow)",
         ...(c.status === "contested" ? { "stroke-dasharray": "4 3" } : {}),
       });
       const lbl = svgEl("text", {
@@ -152,6 +161,9 @@
       });
       const txt = svgEl("text", { x: n.x, y: n.y - r - 4, "font-size": "11", fill: "currentColor", "text-anchor": "middle" });
       txt.textContent = name.slice(0, 24);
+      const tip = svgEl("title", {});
+      tip.textContent = `${name} (${n.ent.type || "Other"}) · ${n.ent.mentions || 1} mentions`;
+      g.appendChild(tip);
       g.appendChild(circle);
       g.appendChild(txt);
 
@@ -212,6 +224,9 @@
     const resetBtn = el("button", { class: "btn", type: "button" }, "Reset view");
     resetBtn.addEventListener("click", () => { panX = 0; panY = 0; scale = 1; highlightedEdgeKeys.clear(); applyTransform(); });
 
+    const svgBtn = el("button", { class: "btn", type: "button" }, "Export SVG");
+    svgBtn.addEventListener("click", () => download("claim_graph.svg", svg.outerHTML, "image/svg+xml"));
+
     const minRange = el("input", { type: "range", min: "0", max: "90", step: "5", value: String(Math.round(minProbFilter * 100)), "aria-label": "Min belief %" });
     const minLbl = el("span", { class: "muted" }, `Min belief: ${Math.round(minProbFilter * 100)}%`);
     minRange.addEventListener("input", () => {
@@ -226,7 +241,7 @@
       if (lastAnalysis) renderAnalysis(lastAnalysis, lastGraphStats);
     });
 
-    const controls = el("div", { class: "res-graph-controls" }, searchIn, minLbl, minRange, resetBtn);
+    const controls = el("div", { class: "res-graph-controls" }, searchIn, minLbl, minRange, resetBtn, svgBtn);
     const legend = el(
       "div",
       { class: "res-legend muted" },
@@ -328,7 +343,26 @@
 
     const mergeItems = merges.slice(0, 10).map((m) => el("li", {}, `${m.a} ↔ ${m.b} (${m.score}, ${m.reason})`));
     const varItems = variants.slice(0, 10).map((v) => el("li", {}, `${v.from} —[variant_of]→ ${v.to}`));
-    const ambItems = ambiguous.slice(0, 10).map((a) => el("li", {}, `${a.name} → ${(a.candidates || []).join(", ")}`));
+    const sendResolveFeedback = async (a, b, decision) => {
+      try {
+        await api("/api/research/resolve/feedback", { method: "POST", body: { a, b, decision } });
+        toast(`${decision === "must_link" ? "Merged" : "Separated"}: ${a} / ${b}`, "ok");
+        await runAnalyze();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    };
+    const ambItems = ambiguous.slice(0, 10).map((a) => {
+      const cands = a.candidates || [];
+      const btns = cands.slice(0, 2).flatMap((cand) => {
+        const mBtn = el("button", { class: "btn", type: "button" }, `Merge w/ ${cand}`);
+        mBtn.addEventListener("click", () => sendResolveFeedback(a.name, cand, "must_link"));
+        const sBtn = el("button", { class: "btn ghost", type: "button" }, `Keep separate`);
+        sBtn.addEventListener("click", () => sendResolveFeedback(a.name, cand, "cannot_link"));
+        return [" ", mBtn, " ", sBtn];
+      });
+      return el("li", {}, `${a.name} → ${cands.join(", ")}`, ...btns);
+    });
 
     const synBox = el("div", { id: "res-syn-out", class: "card" }, el("p", { class: "muted" }, "Loading literature synthesis & research gaps…"));
     api("/api/research/synthesis", { method: "POST", body: {} })

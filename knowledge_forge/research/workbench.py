@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import heapq
+import json
 import math
+import os
 import re
 from collections import defaultdict
 
+from knowledge_forge.config import get_settings
 from knowledge_forge.research import extractors, parser, resolve, store, truth
 from knowledge_forge.research import quads as quads_mod
 
@@ -51,6 +54,41 @@ def run_extraction(passages: list[dict], extractor, *, refresh: bool = False, li
             "extractor": stats["extractor"], "empty_passages": stats["empty_passages"]}
 
 
+def _constraints_path() -> str:
+    return os.path.join(get_settings().data_dir, "resolve_constraints.json")
+
+
+def load_constraints() -> dict[str, list[list[str]]]:
+    p = _constraints_path()
+    if not os.path.isfile(p):
+        return {"must_link": [], "cannot_link": []}
+    try:
+        data = json.loads(open(p, encoding="utf-8").read())
+        return {
+            "must_link": list(data.get("must_link", [])),
+            "cannot_link": list(data.get("cannot_link", [])),
+        }
+    except Exception:  # noqa: BLE001
+        return {"must_link": [], "cannot_link": []}
+
+
+def save_constraint(a: str, b: str, decision: str) -> dict[str, list[list[str]]]:
+    if decision not in ("must_link", "cannot_link"):
+        raise ValueError("decision must be 'must_link' or 'cannot_link'")
+    cur = load_constraints()
+    other = "cannot_link" if decision == "must_link" else "must_link"
+    pair = sorted([a.strip(), b.strip()])
+    cur[other] = [p for p in cur[other] if sorted(p) != pair]
+    if not any(sorted(p) == pair for p in cur[decision]):
+        cur[decision].append(pair)
+    p = _constraints_path()
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(cur, f, indent=2)
+    _cache.clear()
+    return cur
+
+
 def analyze(sources: set[str] | None = None) -> dict:
     key = (store.version(), frozenset(sources) if sources else None)
     if key in _cache:
@@ -66,7 +104,7 @@ def analyze(sources: set[str] | None = None) -> dict:
         nb[b].add(a)
         if q.get("quote"):
             abbrs.update(parser.extract_abbreviations(q["quote"]))
-    res = resolve.resolve(mentions, nb, abbreviations=abbrs)
+    res = resolve.resolve(mentions, nb, abbreviations=abbrs, constraints=load_constraints())
     ents = {e["id"]: e for e in res["entities"]}
     claims = []
     for q in qs:

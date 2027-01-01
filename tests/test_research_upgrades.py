@@ -224,3 +224,28 @@ def test_citation_stance_v1_v2_superseding_and_matrix() -> None:
     assert len(mx) == 1
     assert mx[0]["paper"] == "arxiv:2205.14135"
     assert mx[0]["subject"] == "FlashAttention"
+
+
+def test_resolve_human_constraints(tmp_path, monkeypatch) -> None:
+    from knowledge_forge.config import get_settings
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        workbench.save_constraint("AlphaNet", "BetaNet", "must_link")
+        workbench.save_constraint("Transformer", "the Transformer model", "cannot_link")
+        c = workbench.load_constraints()
+        res = resolve.resolve(
+            [
+                {"name": "AlphaNet", "type": "Method", "source": "s1"},
+                {"name": "BetaNet", "type": "Method", "source": "s1"},
+                {"name": "Transformer", "type": "Method", "source": "s1"},
+                {"name": "the Transformer model", "type": "Method", "source": "s1"},
+            ],
+            constraints=c,
+        )
+        lk = res["lookup"]
+        assert lk["alphanet"] == lk["betanet"]
+        assert lk["transformer"] != lk["the transformer model"]
+    finally:
+        get_settings.cache_clear()

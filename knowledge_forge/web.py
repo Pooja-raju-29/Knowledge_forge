@@ -773,6 +773,19 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         )
         return jsonify({"success": True, "rows": rows})
 
+    @route("/api/research/resolve/feedback", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_resolve_feedback():
+        """Record human must-link / cannot-link feedback for entity resolution."""
+        data = _json_body()
+        a = _required_str(data, "a", "Entity A", 200)
+        b = _required_str(data, "b", "Entity B", 200)
+        decision = _required_str(data, "decision", "Decision", 30)
+        if decision not in ("must_link", "cannot_link"):
+            raise ValidationError("decision must be 'must_link' or 'cannot_link'.")
+        saved = workbench.save_constraint(a, b, decision)
+        return jsonify({"success": True, "constraints": saved})
+
     @route("/api/research/bundle/export", methods=("POST",))
     @api_endpoint(limited=True)
     def research_bundle_export():

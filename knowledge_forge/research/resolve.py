@@ -131,17 +131,21 @@ def resolve(
     mentions: list[dict],
     neighbors: dict[str, set[str]] | None = None,
     abbreviations: dict[str, str] | None = None,
+    constraints: dict[str, list[list[str]]] | None = None,
 ) -> dict:
     """Cluster ``mentions`` (``{"name", "type", "source"}``; duplicates allowed).
 
     ``neighbors`` maps a folded name to the folded names it is related to anywhere in the data; shared
     neighbours raise the odds that two weakly similar names are one entity.
     ``abbreviations`` maps ``short -> long_form`` (e.g. from Schwartz-Hearst).
+    ``constraints`` supports ``{"must_link": [[a, b]], "cannot_link": [[a, b]]}`` from human review.
     Returns ``{"entities": [...], "lookup": {folded name: entity id}, "merges": [...], "ambiguous": [...],
     "variants": [...]}``.
     """
     neighbors = neighbors or {}
     abbr_map = {fold(k): fold(v) for k, v in (abbreviations or {}).items()}
+    must_pairs = {tuple(sorted((fold(a), fold(b)))) for a, b in (constraints or {}).get("must_link", [])}
+    cannot_pairs = {tuple(sorted((fold(a), fold(b)))) for a, b in (constraints or {}).get("cannot_link", [])}
     uniq: dict[tuple[str, str], dict] = {}
     for m in mentions:
         name = " ".join(str(m.get("name", "")).split())
@@ -174,6 +178,11 @@ def resolve(
             i, j = by_fold[short_f], by_fold[long_f]
             if i != j:
                 pairs.add((min(i, j), max(i, j)))
+    for fa, fb in must_pairs:
+        if fa in by_fold and fb in by_fold:
+            i, j = by_fold[fa], by_fold[fb]
+            if i != j:
+                pairs.add((min(i, j), max(i, j)))
     for members in blocks.values():
         if len(members) > 60:  # a token shared by dozens of names says nothing
             continue
@@ -184,6 +193,12 @@ def resolve(
     variants: list[dict] = []
     scored = []
     for i, j in pairs:
+        fk = tuple(sorted((fold(items[i]["name"]), fold(items[j]["name"]))))
+        if fk in cannot_pairs:
+            continue
+        if fk in must_pairs:
+            scored.append((1.0, "human review", i, j))
+            continue
         if not _compatible(items[i]["type"], items[j]["type"]):
             continue
         bi, vi = _variant_base(items[i]["name"])
