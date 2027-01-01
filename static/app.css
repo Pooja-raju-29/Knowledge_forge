@@ -625,3 +625,6 @@ hr{border:0;border-top:1px solid var(--border)}
 .kf-res-svg{border:1px solid var(--border);border-radius:10px;background:var(--bg);touch-action:none}
 .res-legend{font-size:12px}
 .res-dossier-box{border-top:1px solid var(--border);padding-top:10px;margin-top:6px}
+.res-table{width:100%;border-collapse:collapse;font-size:13px;overflow-x:auto;display:block}
+.res-table th,.res-table td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+.res-table th{font-weight:600;color:var(--muted)}

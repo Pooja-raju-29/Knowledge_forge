@@ -56,24 +56,52 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
+_ARXIV_VER = re.compile(r"^(arxiv:\d{4}\.\d{4,5})(?:v(\d+))?$")
+
+
+def _base_source_and_ver(source: str) -> tuple[str, int]:
+    m = _ARXIV_VER.match(source or "")
+    if not m:
+        return source or "", 0
+    return m.group(1), int(m.group(2) or 1)
+
+
 def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25) -> dict:
-    """Run truth discovery with citation/copy echo discounting.
+    """Run truth discovery with citation/copy echo discounting, stance tracking, and v1->v2 superseding.
 
     ``claims``: one item per assertion with entity ids already resolved:
     ``{"s", "p", "o", "time", "negated", "conf", "source", ...}``. ``priors``: source -> prior reliability.
     Returns ``{"claims": [...], "sources": {source: reliability}, "conflicts": [...], "iterations": k}``.
     """
+    # Supersede older arXiv versions (e.g. v1 when v2 of the same paper exists)
+    max_ver: dict[str, int] = {}
+    for c in claims:
+        base, ver = _base_source_and_ver(c.get("source", ""))
+        if ver > max_ver.get(base, 0):
+            max_ver[base] = ver
+
     # one vote per (source, claim): the strongest assertion wins, discounted if cited/copied echo
     votes: dict[tuple, dict[str, float]] = defaultdict(dict)
     seen_quotes: dict[tuple, list[tuple[str, set[str]]]] = defaultdict(list)
     echoes: dict[tuple, set[str]] = defaultdict(set)
+    superseded: dict[tuple, set[str]] = defaultdict(set)
+    stances: dict[tuple, dict[str, int]] = defaultdict(lambda: {"supporting": 0, "contrasting": 0, "mentioning": 0})
 
     for c in claims:
         key = (c["s"], c["p"], c["o"], c.get("time", ""))
+        base, ver = _base_source_and_ver(c.get("source", ""))
+        if ver and ver < max_ver.get(base, 0):
+            superseded[key].add(c["source"])
+            continue  # newer version of the same paper supersedes older version
+
         quote = c.get("quote", "")
+        stance = c.get("stance") or ("mentioning" if c.get("speaker") == "cited_paper" else "self_paper")
+        if stance in stances[key]:
+            stances[key][stance] += 1
+
         discount = 1.0
         if c.get("speaker") == "cited_paper":
-            discount = 0.35
+            discount = 0.5 if stance in ("supporting", "contrasting") else 0.35
             echoes[key].add(c["source"])
         else:
             q_toks = _token_set(quote)
@@ -86,7 +114,8 @@ def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25)
                 if len(seen_quotes[key]) < 12:
                     seen_quotes[key].append((c["source"], q_toks))
 
-        w = c["conf"] * discount * (-1.0 if c.get("negated") else 1.0)
+        is_neg = bool(c.get("negated")) or stance == "contrasting"
+        w = c["conf"] * discount * (-1.0 if is_neg else 1.0)
         cur = votes[key].get(c["source"])
         if cur is None or abs(w) > abs(cur):
             votes[key][c["source"]] = w
@@ -140,6 +169,8 @@ def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25)
                     "support": sorted(src for src, w in vs.items() if w > 0),
                     "against": sorted(src for src, w in vs.items() if w < 0),
                     "echo_sources": sorted(echoes.get(key, set())),
+                    "superseded_sources": sorted(superseded.get(key, set())),
+                    "stances": dict(stances[key]),
                     "functional": p in FUNCTIONAL})
     out.sort(key=lambda c: -c["p_true"])
 
