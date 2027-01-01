@@ -181,3 +181,46 @@ def test_echo_discounting_and_source_diff() -> None:
     assert len(diff["divergences"]) == 1
     assert diff["divergences"][0]["a_values"] == ["28.4 BLEU"]
     assert diff["divergences"][0]["b_values"] == ["61.4 BLEU"]
+
+
+def test_citation_stance_v1_v2_superseding_and_matrix() -> None:
+    from knowledge_forge.research import analysis
+
+    assert parser.classify_citation_stance("Plain sentence without refs.") == "self_paper"
+    assert parser.classify_citation_stance("Smith et al. confirm our finding.") == "supporting"
+    assert parser.classify_citation_stance("However, Doe et al. contradict this result [2].") == "contrasting"
+    assert parser.classify_citation_stance("As noted by Lee et al. [3], attention scales well.") == "mentioning"
+
+    claims = [
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9,
+         "source": "arxiv:2401.00001v1", "quote": "v1 claim", "speaker": "self_paper", "stance": "self_paper"},
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9,
+         "source": "arxiv:2401.00001v2", "quote": "v2 updated claim", "speaker": "self_paper", "stance": "self_paper"},
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9,
+         "source": "arxiv:2402.00002", "quote": "However, Lee et al. contradict this.",
+         "speaker": "cited_paper", "stance": "contrasting"},
+    ]
+    res = truth.discover(claims, {"arxiv:2401.00001v1": 0.7, "arxiv:2401.00001v2": 0.7, "arxiv:2402.00002": 0.7})
+    c0 = res["claims"][0]
+    assert "arxiv:2401.00001v1" in c0["superseded_sources"]
+    assert "arxiv:2401.00001v2" in c0["support"]
+    assert "arxiv:2402.00002" in c0["against"]
+    assert c0["stances"]["contrasting"] == 1
+
+    mx = analysis.extraction_matrix(
+        {
+            "claims": [
+                {
+                    "s_name": "FlashAttention",
+                    "p": "improves",
+                    "o_name": "Transformer",
+                    "p_true": 0.85,
+                    "status": "well supported",
+                    "evidence": [{"source": "arxiv:2205.14135", "quote": "15% speedup"}],
+                }
+            ]
+        }
+    )
+    assert len(mx) == 1
+    assert mx[0]["paper"] == "arxiv:2205.14135"
+    assert mx[0]["subject"] == "FlashAttention"

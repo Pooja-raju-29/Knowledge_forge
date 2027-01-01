@@ -72,10 +72,12 @@ def analyze(sources: set[str] | None = None) -> dict:
     for q in qs:
         s, o = res["lookup"].get(resolve.fold(q["s"])), res["lookup"].get(resolve.fold(q["o"]))
         if s and o and s != o:
+            quote = q.get("quote", "")
             claims.append({"s": s, "p": q["p"], "o": o,
                            "time": "" if q["p"] in quads_mod.TIME_INVARIANT else q["time"], "negated": q["negated"],
-                           "conf": q["conf"], "source": q["source"], "quote": q["quote"], "passage": q["passage"],
-                           "speaker": parser.speaker_attribution(q.get("quote", ""))})
+                           "conf": q["conf"], "source": q["source"], "quote": quote, "passage": q["passage"],
+                           "speaker": parser.speaker_attribution(quote),
+                           "stance": parser.classify_citation_stance(quote)})
     stypes = store.source_types()
     priors = {s: truth.source_prior(stypes.get(s, "")) for s in {c["source"] for c in claims}}
     out = truth.discover(claims, priors)

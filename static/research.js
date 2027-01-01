@@ -348,12 +348,47 @@
       })
       .catch(() => { /* optional */ });
 
+    const matrixBox = el("div", { id: "res-matrix-out", class: "card" }, el("p", { class: "muted" }, "Building structured extraction matrix…"));
+    api("/api/research/matrix", { method: "POST", body: { min_p: minProbFilter, limit: 60 } })
+      .then((mx) => {
+        const rows = mx.rows || [];
+        if (!rows.length) {
+          fill(matrixBox, el("h3", {}, "Structured extraction matrix"), el("p", { class: "muted" }, "No rows match the current filter."));
+          return;
+        }
+        const csvBtn = el("button", { class: "btn", type: "button" }, "Download CSV");
+        csvBtn.addEventListener("click", () => {
+          const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
+          const hdr = ["paper", "subject", "predicate", "object", "p_true", "status", "quote"];
+          const csv = [hdr.join(","), ...rows.map((r) => hdr.map((k) => esc(r[k])).join(","))].join("\n");
+          download("research_matrix.csv", csv, "text/csv");
+        });
+        const tbl = el(
+          "table",
+          { class: "res-table" },
+          el("thead", {}, el("tr", {}, ...["Paper", "Subject", "Predicate", "Object", "Belief", "Quote"].map((h) => el("th", {}, h)))),
+          el("tbody", {}, ...rows.slice(0, 25).map((r) => el(
+            "tr",
+            {},
+            el("td", {}, r.paper),
+            el("td", {}, r.subject),
+            el("td", {}, el("code", {}, r.predicate)),
+            el("td", {}, r.object),
+            el("td", {}, `${Math.round((r.p_true || 0) * 100)}%`),
+            el("td", { class: "muted" }, (r.quote || "").slice(0, 90))
+          )))
+        );
+        fill(matrixBox, el("div", { class: "card-head" }, el("h3", {}, `Structured extraction matrix (${rows.length})`), csvBtn), tbl);
+      })
+      .catch(() => { /* optional */ });
+
     fill(
       out(),
       summary,
       graphBox,
       gaBox,
       synBox,
+      matrixBox,
       el("h3", {}, "Bayesian modelling: source reliability, numeric pooling & EIG queue"),
       srcItems.length ? el("ul", {}, ...srcItems) : null,
       poolItems.length ? el("ul", {}, ...poolItems) : el("p", { class: "muted" }, "No pooled numeric claims yet."),

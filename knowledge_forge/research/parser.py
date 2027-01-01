@@ -233,6 +233,28 @@ def resolve_self_references(text: str, paper_name: str) -> str:
     return _SELF_REF.sub(paper_name, text)
 
 
+_CONTRAST_CUES = re.compile(
+    r"\b(?:however|contrary to|contradicts?|refutes?|disputes?|fails? to|unlike|in contrast|challenges?|does not)\b",
+    re.I,
+)
+_SUPPORT_CUES = re.compile(
+    r"\b(?:confirms?|corroborates?|consistent with|replicates?|agrees? with|in line with|supports?|validates?)\b",
+    re.I,
+)
+
+
 def speaker_attribution(sentence: str) -> str:
     """Classify whether a sentence is attributed to the paper itself or a cited work."""
     return "cited_paper" if _CITED.search(sentence or "") else "self_paper"
+
+
+def classify_citation_stance(sentence: str) -> str:
+    """Scite-style citation stance: ``contrasting``, ``supporting``, ``mentioning``, or ``self_paper``."""
+    s = sentence or ""
+    if not _CITED.search(s):
+        return "self_paper"
+    if _CONTRAST_CUES.search(s):
+        return "contrasting"
+    if _SUPPORT_CUES.search(s):
+        return "supporting"
+    return "mentioning"

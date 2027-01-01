@@ -760,6 +760,19 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         )
         return jsonify({"success": True, **diff})
 
+    @route("/api/research/matrix", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_matrix():
+        """Elicit-style structured extraction matrix across papers."""
+        data = _json_body()
+        res = _analysis(data)
+        rows = research_analysis.extraction_matrix(
+            res,
+            _opt_float(data, "min_p", 0.0),
+            _opt_int(data, "limit", 100, 1, 500),
+        )
+        return jsonify({"success": True, "rows": rows})
+
     @route("/api/research/bundle/export", methods=("POST",))
     @api_endpoint(limited=True)
     def research_bundle_export():

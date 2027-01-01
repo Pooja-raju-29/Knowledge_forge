@@ -246,12 +246,37 @@ def diff_sources(result: dict, source_a: str, source_b: str) -> dict:
     }
 
 
+def extraction_matrix(result: dict, min_p: float = 0.0, limit: int = 100) -> list[dict]:
+    """Elicit-style structured extraction matrix across papers: (paper, subject, predicate, object, p_true, quote)."""
+    rows: list[dict] = []
+    for c in result.get("claims", []):
+        if c.get("p_true", 0.0) < min_p:
+            continue
+        ev_list = c.get("evidence") or [{"source": s, "quote": ""} for s in c.get("support", [])]
+        for ev in ev_list:
+            rows.append(
+                {
+                    "paper": ev.get("source", ""),
+                    "subject": c["s_name"],
+                    "predicate": c["p"],
+                    "object": c["o_name"],
+                    "p_true": c["p_true"],
+                    "status": c.get("status", ""),
+                    "quote": ev.get("quote", ""),
+                }
+            )
+            if len(rows) >= limit:
+                return rows
+    return rows
+
+
 __all__ = [
     "analyze_graph",
     "answer_prompt",
     "communities",
     "context_for_model",
     "diff_sources",
+    "extraction_matrix",
     "literature_synthesis",
     "pagerank",
     "retrieve",
