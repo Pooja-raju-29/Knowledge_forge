@@ -59,7 +59,7 @@ def validate_frame(item, n_passages: int) -> dict | None:
     points = item.get("key_points") or item.get("bullets") or []
     if isinstance(points, str):
         points = [points]
-    points = [studio.text_field(p, 200) for p in points if isinstance(p, (str, int, float))] if isinstance(
+    points = [studio.text_field(p, 200) for p in points if isinstance(p, str | int | float)] if isinstance(
         points, list) else []
     visual = studio.text_field(item.get("visual") or item.get("visual_description"), 400)
     icon = item.get("icon") if item.get("icon") in ICONS else pick_icon(" ".join([title, narration, visual]))

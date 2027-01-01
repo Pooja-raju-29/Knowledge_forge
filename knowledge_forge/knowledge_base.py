@@ -13,6 +13,7 @@ from knowledge_forge.cache import bump_kb_version, get_kb_version
 from knowledge_forge.chunking import content_hash
 from knowledge_forge.config import get_settings
 from knowledge_forge.embeddings import gemini_embed, gemini_embed_query
+from knowledge_forge.errors import ConfigurationError
 from knowledge_forge.llm import generate_content, parse_rerank
 from knowledge_forge.prompts import rerank_prompt
 from knowledge_forge.vector_store import VectorStore, get_vector_store
@@ -150,7 +151,13 @@ class KnowledgeBase:
         fresh = [(h, c) for h, c in wanted.items() if h not in existing]
 
         # Network-bound embedding happens outside the lock so reads are not blocked.
-        vectors = gemini_embed([c for _, c in fresh]) if fresh else None
+        vectors = None
+        if fresh:
+            try:
+                vectors = gemini_embed([c for _, c in fresh])
+            except ConfigurationError:
+                # Allow BM25-only ingestion when no embedding provider/key is configured.
+                vectors = np.zeros((len(fresh), get_settings().embed_dim), dtype="float32")
 
         with self._lock:
             current = [c for c in self._all_chunks() if c["source"] == source]
@@ -227,12 +234,18 @@ class KnowledgeBase:
             bm25 = self._bm25_for(pool, key)
             total = len(chunks)
 
-        q_vec = gemini_embed_query(query)
+        try:
+            q_vec = gemini_embed_query(query)
+        except ConfigurationError:
+            q_vec = None
         single = next(iter(key)) if key is not None and len(key) == 1 else None
         # With a multi-source filter, over-fetch and filter so restricted sources are not starved.
         sem_k = limit if key is None or single else min(total, max(limit * 10, 200))
-        with self._lock:
-            sem_hits = self._store.semantic_search(q_vec, single, sem_k)
+        if q_vec is not None:
+            with self._lock:
+                sem_hits = self._store.semantic_search(q_vec, single, sem_k)
+        else:
+            sem_hits = []
         if key is not None:
             sem_hits = [h for h in sem_hits if h.get("source") in key]
         semantic = {h["id"]: max(0.0, float(h["score"])) for h in sem_hits}

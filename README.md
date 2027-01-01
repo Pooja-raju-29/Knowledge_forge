@@ -1,8 +1,10 @@
 # KnowledgeForge
 
-**An open-source, local-first tutor for anything you want to learn.** Point it at your own sources and it
-plans what to study next, teaches it in short cited lessons, checks you, and schedules reviews. The curriculum
-graph, the teaching decisions and your learning data are all yours to inspect, edit and take elsewhere.
+**An open-source, local-first research workbench.** Point it at papers, pages, transcripts and notes. It
+extracts what each source claims as quads, resolves which mentions are the same entity, and uses Bayesian truth
+discovery to say how likely each claim is and how far to trust each source. The graph is yours to inspect,
+export, share and query from your own tools (including over MCP). The original [tutor](#how-the-tutor-works)
+(study plans, lessons, spaced review, calm mode) is still here and reads the same graph.
 
 [![CI](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml/badge.svg)](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
@@ -23,7 +25,8 @@ teach you. KnowledgeForge does the opposite.
 | Your learning data | Locked in | Progress, graph, Anki cards and packs all export |
 | Content | Vendor-curated | Community domain packs anyone can fork and improve |
 | Where it runs | Their cloud | Your machine; fully offline with Ollama |
-| Conflicting sources | Blended into one answer | Flagged, with both passages cited |
+| Conflicting sources | Blended into one answer | Flagged, with a probability for each value and the sources behind it |
+| Claims | Fluent, unverifiable | Each one has a probability, its sources and short quotes, and you can export the lot |
 
 KnowledgeForge is a small FastAPI app for retrieval-augmented learning. You add sources (web pages, YouTube
 transcripts, pasted text, PDFs, Markdown, Anki decks, audio, video and images), then chat with them and get cited
@@ -63,6 +66,50 @@ Single container, local FAISS store, no Qdrant/Redis:
 ```bash
 docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 -e VECTOR_STORE=local -e GEMINI_API_KEY=your-key knowledge-forge
 ```
+
+## Research workbench (experimental)
+
+```
+sources -> extractor -> quads -> entity resolution -> truth discovery -> claims with probabilities
+(pdf, web,   pattern |    (s, p, o +    explainable merges    Accu-style Bayesian       evidence, disputes,
+ arXiv, ...)  NER | LLM    source, quote,                       fusion, source             communities, search,
+                           time, negation)                      reliability                export, MCP
+```
+
+| Stage | What it does | Where |
+|---|---|---|
+| Extractors | `pattern` (no model), `llm` (Gemini or Ollama), `ner` (a small local entity model such as GLiNER on CPU, relations from the words between mentions), `hybrid` (cheap first, stronger only where the first found nothing). **Bring your own:** pass any `predictor(text, labels)` or publish an entry point in the `knowledge_forge.extractors` group. | `research/extractors.py` |
+| Entity resolution | Blocks on rare tokens, scores names (acronyms, initials, containment, spelling), adds shared-context evidence, refuses cross-type merges, and reports ambiguous names instead of guessing. Every merge keeps its score and reason. | `research/resolve.py` |
+| Truth discovery | Accu-style Bayesian voting: competing values for one-valued predicates (born in, capital of) split probability; other claims accumulate log-odds from supporters and deniers. Source reliability is re-estimated from the claims it makes, with a Beta prior so a source cannot vouch for itself. | `research/truth.py` |
+| Graph analysis | PageRank, communities (label propagation), bridge entities, central-but-shaky entities, and two-level retrieval (entity-local plus community-global) for grounded answers. | `research/analysis.py` |
+| Bundles | Export the graph as one portable file (quads, provenance, short quotes, no source text) with a licence field, import it idempotently, and namespace it by prefix. Meant for sharing graphs the way you share code. Also N-Quads export for RDF tools. | `research/bundle.py` |
+| arXiv & OpenAlex | Search or **bulk-harvest** up to 100 papers for a topic from arXiv (3s rate-limited) and OpenAlex (peer-reviewed venues + citation counts), plus **literature synthesis** (replicated claims, single-source claims, untested method–dataset gaps). | `research/arxiv.py`, `research/analysis.py` |
+| Section parser | Section-aware text & PDF splitting (with PyMuPDF table extraction, Unicode/numbered equation detection, and character offsets), Schwartz-Hearst abbreviation pairing (`natural language understanding (NLU)`), and paper self-reference resolution. Wired into PDF ingestion and `workbench.py`. | `research/parser.py`, `ingestion.py` |
+| Research UI | **Research** tab for arXiv search/add, extractor selection, interactive SVG claim graph with clickable entity dossiers, Bayesian modelling (source reliability, numeric meta-analysis $I^2$ pooling, EIG reading queue), and **Neo4j Cypher** / N-Quads exports. | `templates/index.html`, `static/research.js` |
+| Pluggable LLMs & Zero-Key Mode | Supports `gemini`, `ollama`, `groq`, `mistral`, and any `openai_compat` endpoint (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`). Works with **no API key** via BM25-only ingestion + `pattern` / table extraction. | `config.py`, `llm.py`, `knowledge_base.py` |
+| E2E Benchmark | Single-command CPU benchmark harness (`python -m benchmarks.e2e.run`) over a seed gold set (`gold_v0.jsonl`) and downloadable ~32-source corpus (`fetch_corpus.py`). | `benchmarks/e2e/` |
+| MCP server | `python -m knowledge_forge.mcp_server` exposes search, extract, contested claims, entity dossiers, retrieval, links between entities and a graph overview to Claude, Cursor or any MCP client (`pip install mcp`). | `mcp_server.py` |
+
+API: `/api/research/{extract, extractors, analyze, graph, ask, entity, path, export, bundle/export, bundle/import, arxiv/search, arxiv/add, clear}` (`export` supports `format="nquads"` and `format="cypher"` for Neo4j).
+
+**What to trust & current status.** Probabilities rank what to check first; they are not ground truth. Extraction quality bounds
+everything after it (on `benchmarks/e2e/gold_v0.jsonl`, the `pattern` baseline extracts 0 quads on scientific text, motivating our upcoming CPU-friendly `forge-extract` model), sources are treated as independent (copying
+is only partly handled), and the Research UI tab is a POC. Want to help build M1–M5 (`forge-extract`, FAISS resolution, numeric pooling, tutor bridge)? See [Fresh Contributor Issues](docs/CONTRIBUTOR_ISSUES.md).
+
+## Legacy tools (still available)
+
+KnowledgeForge started as a tutor. Everything below still works, unchanged, on the same sources and graph.
+They are maintained, but new work goes into the research workbench above.
+
+| Tool | Where |
+|---|---|
+| **Learn:** a planned 20-45 minute study block, short cited lessons, mastery tracking (BKT), spaced review (SM-2) | Learn tab, `/api/learn/*` |
+| **Calm mode:** at most three items, no streaks, interest-first, break prompts, graph-aware root-cause hints | Learn tab |
+| **Chat:** grounded answers with `[n]` citations, streaming, per-source scope | Chat tab |
+| **Study tools:** summary, quiz, flashcards (Anki export), flowcharts and mind maps, storyboard, study plan | Studio tabs |
+| **Concept graph:** entity and relation graph, glossary, timeline, "connect the dots", related sources | Graph tab, `/api/graph` |
+| **Domain packs:** installable curricula (statistics, linear algebra, ML, UPSC polity, paper reading) | `packs/` |
+| **Anki import:** study from an `.apkg` deck | File upload |
 
 ## Features
 
@@ -108,9 +155,13 @@ flowchart LR
 | `knowledge_forge/packs.py` | Domain packs: validate, list, install, export and import |
 | `knowledge_forge/belief.py` | Bayesian reasoning over the prerequisite graph: evidence spreading, root cause of a miss, probes, calm mode |
 | `knowledge_forge/anki_import.py` | Reads an Anki `.apkg` deck into plain study text |
+| `knowledge_forge/research/` | Research workbench: extractors, entity resolution, truth discovery, graph analysis, bundles, arXiv |
+| `knowledge_forge/mcp_server.py` | MCP server over the workbench |
 | `knowledge_forge/ollama.py` | Local generation and embeddings through Ollama (`LLM_PROVIDER=ollama`) |
 
 ## How the tutor works
+*(The tutor is the original app, kept as a study mode on the same graph.)*
+
 
 1. **Study path.** The knowledge graph's concepts (dates are skipped) are sent to the model, which lists the direct prerequisites of each one. Names it invents are dropped, cycles are broken, and the result is a topological order. Without the model, edge labels such as "is based on", "requires" or "enables" give the order.
 2. **Learner model.** Each answer updates that concept's mastery with Bayesian Knowledge Tracing; a lucky guess on a 4-option question counts for less than a correct written answer. Finishing a lesson schedules the next review with SM-2. Progress is one JSON file per learner under `DATA_DIR/learners/`, keyed by an id the browser keeps in localStorage. There are no accounts, so anyone with that id can see or reset the progress.

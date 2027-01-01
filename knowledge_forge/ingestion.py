@@ -624,6 +624,14 @@ def ingest_pdf_bytes(data: bytes) -> str | None:
             return ocr
         if not raw:
             raise IngestionError(PDF_DAMAGED_MESSAGE if repaired else PDF_NO_TEXT_MESSAGE)
+    try:
+        from knowledge_forge.research.parser import parse_pdf_sections
+
+        secs = parse_pdf_sections(data)
+        if secs and (len(secs) > 1 or any(s["has_table"] for s in secs)):
+            return "\n\n".join(f"## {s['heading']}\n{s['text']}" for s in secs)
+    except Exception:  # noqa: BLE001 - fall back to flat PyMuPDF text
+        pass
     return raw
 
 

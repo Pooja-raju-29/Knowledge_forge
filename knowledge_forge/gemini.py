@@ -64,7 +64,7 @@ def _status_of(exc: BaseException) -> int | None:
 
 
 def is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, (ConfigurationError, RateLimitError)):
+    if isinstance(exc, ConfigurationError | RateLimitError):
         return False
     status = _status_of(exc)
     if status is not None:

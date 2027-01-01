@@ -72,10 +72,14 @@ class Settings:
     cors_origins: tuple[str, ...] = ()
 
     # Models. LLM_PROVIDER=ollama runs generation and embeddings on a local Ollama server.
+    # LLM_PROVIDER=openai_compat | groq | mistral uses any OpenAI-compatible chat completions API.
     llm_provider: str = "gemini"
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"
     ollama_embed_model: str = "nomic-embed-text"
+    openai_base_url: str = ""
+    openai_api_key: str = ""
+    openai_model: str = ""
     embed_model: str = "models/gemini-embedding-001"
     embed_fallback_models: tuple[str, ...] = ("models/gemini-embedding-001",)
     gen_model: str = "gemini-3.6-flash"
@@ -190,9 +194,13 @@ class Settings:
         return self.llm_provider == "ollama"
 
     @property
+    def openai_compat(self) -> bool:
+        return self.llm_provider in ("openai_compat", "groq", "mistral")
+
+    @property
     def model_configured(self) -> bool:
-        """A model is available: a local Ollama server, or a Gemini key."""
-        return self.local_models or self.gemini_configured
+        """A model is available: local Ollama, OpenAI-compatible API, or a Gemini key."""
+        return self.local_models or (self.openai_compat and bool(self.openai_api_key)) or self.gemini_configured
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -229,15 +237,32 @@ class Settings:
             vector_store = "local"
 
         provider = _str_env("LLM_PROVIDER", "gemini").lower()
-        if provider not in ("gemini", "ollama"):
+        if provider not in ("gemini", "ollama", "openai_compat", "groq", "mistral"):
             logger.warning("Unknown LLM_PROVIDER=%r; using 'gemini'.", provider)
             provider = "gemini"
+
+        default_base = {
+            "groq": "https://api.groq.com/openai/v1",
+            "mistral": "https://api.mistral.ai/v1",
+        }.get(provider, "https://api.openai.com/v1")
+        default_model = {
+            "groq": "llama-3.3-70b-versatile",
+            "mistral": "mistral-small-latest",
+        }.get(provider, "gpt-4o-mini")
+        oa_key = (
+            _str_env("OPENAI_API_KEY")
+            or (_str_env("GROQ_API_KEY") if provider == "groq" else "")
+            or (_str_env("MISTRAL_API_KEY") if provider == "mistral" else "")
+        )
 
         return cls(
             llm_provider=provider,
             ollama_url=_str_env("OLLAMA_URL", "http://localhost:11434"),
             ollama_model=_str_env("OLLAMA_MODEL", "qwen2.5:7b"),
             ollama_embed_model=_str_env("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
+            openai_base_url=_str_env("OPENAI_BASE_URL", default_base).rstrip("/"),
+            openai_api_key=oa_key,
+            openai_model=_str_env("OPENAI_MODEL", default_model),
             gemini_api_key=_str_env("GEMINI_API_KEY") or _str_env("GOOGLE_API_KEY"),
             cors_origins=cors,
             embed_model=_str_env("EMBED_MODEL", "models/gemini-embedding-001"),

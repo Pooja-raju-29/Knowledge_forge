@@ -76,6 +76,11 @@ def _resolve_active_model() -> str:
         if _active_model:
             return _active_model
         ensure_model_configured()
+        settings = get_settings()
+        if settings.openai_compat and not settings.gemini_configured:
+            raise ConfigurationError(
+                "OpenAI-compatible providers use BM25 retrieval unless GEMINI_API_KEY is also set."
+            )
         last: Exception | None = None
         for model in _model_candidates():
             try:

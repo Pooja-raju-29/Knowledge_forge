@@ -48,3 +48,7 @@ htmlcov/
 uploads/
 tmp/
 tests/tmp_data/
+
+# E2E benchmark downloads & generated reports
+benchmarks/e2e/corpus/
+benchmarks/e2e/reports/
