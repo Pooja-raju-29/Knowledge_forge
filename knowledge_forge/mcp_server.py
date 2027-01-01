@@ -29,10 +29,9 @@ def _server_class():
 
 def _generate():
     from knowledge_forge.llm import generate_content
-    from knowledge_forge.prompts import SYSTEM_INSTRUCTION
     if not get_settings().model_configured:
         return None
-    return lambda prompt: generate_content(prompt, system=SYSTEM_INSTRUCTION, json_mode=True)
+    return lambda prompt: generate_content(prompt, json_mode=True)
 
 
 def _brief(c: dict) -> dict:
@@ -109,6 +108,37 @@ def build_server(get_kb=None):
         """Communities, bridge entities and central-but-poorly-supported entities across the whole graph."""
         g = analysis.analyze_graph(_result())
         return {"communities": g["communities"][:10], "bridges": g["bridges"][:10], "shaky_hubs": g["shaky_hubs"][:10]}
+
+    @server.tool()
+    def harvest_topic(query: str, max_papers: int = 25, provider: str = "arxiv") -> dict:
+        """Bulk-harvest papers for a research topic from arXiv or OpenAlex and add them to the KB."""
+        papers = []
+        if provider in ("arxiv", "both"):
+            papers.extend(arxiv.harvest_topic(query, max_papers=max(1, min(max_papers, 100))))
+        if provider in ("openalex", "both"):
+            papers.extend(arxiv.search_openalex(query, max_results=min(max_papers, 50)))
+        added = arxiv.add_to_kb(get_kb(), papers)
+        return {"harvested": len(papers), "added": len(added), "papers": added[:25]}
+
+    @server.tool()
+    def literature_synthesis(min_p: float = 0.3) -> dict:
+        """Replicated claims, single-source claims, numeric pools, and untested method-dataset research gaps."""
+        return analysis.literature_synthesis(_result(), min_p=min_p)
+
+    @server.tool()
+    def diff_sources(source_a: str, source_b: str) -> dict:
+        """Compare two papers at the resolved-claim level (shared, divergent, and unique claims)."""
+        return analysis.diff_sources(_result(), source_a, source_b)
+
+    @server.tool()
+    def extraction_matrix(min_p: float = 0.0, limit: int = 50) -> list[dict]:
+        """Elicit-style structured extraction matrix across all papers."""
+        return analysis.extraction_matrix(_result(), min_p=min_p, limit=max(1, min(limit, 200)))
+
+    @server.tool()
+    def export_cypher(min_p: float = 0.0) -> str:
+        """Export resolved entities, claims, and variant_of edges as idempotent Neo4j Cypher."""
+        return workbench.to_cypher(_result(), min_p=min_p)
 
     return server
 
