@@ -74,14 +74,90 @@ def parse(body: bytes) -> list[dict]:
     return papers
 
 
-def search(query: str, max_results: int = 10, sort: str = "relevance") -> list[dict]:
+def search(query: str, max_results: int = 10, sort: str = "relevance", start: int = 0) -> list[dict]:
     query = " ".join((query or "").split())[:300]
     if len(query) < 2:
         raise ValidationError("Enter something to search for.")
     order = {"relevance": "relevance", "newest": "submittedDate"}.get(sort, "relevance")
-    qs = urlencode({"search_query": query if ":" in query else f"all:{query}", "start": 0,
+    qs = urlencode({"search_query": query if ":" in query else f"all:{query}", "start": max(0, int(start)),
                     "max_results": max(1, min(int(max_results), 25)), "sortBy": order, "sortOrder": "descending"})
     return parse(_fetch(f"{API}?{qs}"))
+
+
+def harvest_topic(query: str, max_papers: int = 50, sort: str = "relevance") -> list[dict]:
+    """Paginate arXiv to collect up to ``max_papers`` unique papers for a research topic."""
+    target = max(1, min(int(max_papers), 100))
+    seen: set[str] = set()
+    collected: list[dict] = []
+    start = 0
+    while len(collected) < target:
+        batch_size = min(25, target - len(collected))
+        batch = search(query, max_results=batch_size, sort=sort, start=start)
+        if not batch:
+            break
+        for p in batch:
+            if p["id"] not in seen:
+                seen.add(p["id"])
+                collected.append(p)
+        if len(batch) < batch_size:
+            break
+        start += len(batch)
+    return collected[:target]
+
+
+def _reconstruct_abstract(inv: dict | None) -> str:
+    if not isinstance(inv, dict) or not inv:
+        return ""
+    words: dict[int, str] = {}
+    for token, positions in inv.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                if isinstance(pos, int):
+                    words[pos] = token
+    return " ".join(words[i] for i in sorted(words))
+
+
+def search_openalex(query: str, max_results: int = 25) -> list[dict]:
+    """Query the public OpenAlex API for peer-reviewed papers with citation counts and abstracts."""
+    import json
+
+    query = " ".join((query or "").split())[:300]
+    if len(query) < 2:
+        raise ValidationError("Enter something to search for.")
+    qs = urlencode({"search": query, "per-page": max(1, min(int(max_results), 50)), "sort": "cited_by_count:desc"})
+    r = fetch_url(
+        f"https://api.openalex.org/works?{qs}",
+        allowed_types=("application/json",),
+        max_bytes=2_000_000,
+        accept="application/json",
+    )
+    if not r["body"]:
+        raise IngestionError(r["error"] or "OpenAlex did not respond.")
+    data = json.loads(r["body"].decode("utf-8", errors="replace"))
+    papers = []
+    for w in data.get("results") or []:
+        abstract = _reconstruct_abstract(w.get("abstract_inverted_index"))
+        if not abstract:
+            continue
+        authors = [
+            ((a.get("author") or {}).get("display_name") or "").strip()
+            for a in (w.get("authorships") or [])[:8]
+        ]
+        venue = (((w.get("primary_location") or {}).get("source") or {}).get("display_name") or "").strip()
+        oid = (w.get("id") or "").rsplit("/", 1)[-1]
+        papers.append(
+            {
+                "id": f"openalex:{oid}",
+                "title": " ".join((w.get("title") or "").split()),
+                "authors": [a for a in authors if a],
+                "abstract": abstract,
+                "published": str(w.get("publication_year") or ""),
+                "categories": [venue] if venue else [],
+                "cited_by_count": int(w.get("cited_by_count") or 0),
+                "url": w.get("doi") or w.get("id") or "",
+            }
+        )
+    return papers
 
 
 def lookup(ids: list[str]) -> list[dict]:

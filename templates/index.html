@@ -361,13 +361,14 @@
         <div class="cards">
           <article class="card">
             <div class="card-head">
-              <div><h3>arXiv papers</h3><p class="muted">Search arXiv and add paper abstracts into your knowledge base.</p></div>
+              <div><h3>Topic paper harvester</h3><p class="muted">Search arXiv or bulk-harvest up to 25 papers on a topic into your KB.</p></div>
             </div>
             <form class="inline-form" id="res-arxiv-form">
-              <input type="text" id="res-arxiv-q" placeholder="Search arXiv (e.g. FlashAttention, LoRA, efficient attention)..." required>
+              <input type="text" id="res-arxiv-q" placeholder="Topic or query (e.g. FlashAttention, LoRA, efficient attention)..." required>
               <button class="btn" type="submit">Search</button>
+              <button class="btn primary" type="button" id="res-harvest">Harvest 25</button>
             </form>
-            <div id="res-arxiv-out" class="card-body"><p class="placeholder">Search arXiv to add papers.</p></div>
+            <div id="res-arxiv-out" class="card-body"><p class="placeholder">Search or harvest a topic to add papers.</p></div>
           </article>
 
           <article class="card">

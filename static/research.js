@@ -135,10 +135,30 @@
     const varItems = variants.slice(0, 10).map((v) => el("li", {}, `${v.from} —[variant_of]→ ${v.to}`));
     const ambItems = ambiguous.slice(0, 10).map((a) => el("li", {}, `${a.name} → ${(a.candidates || []).join(", ")}`));
 
+    const synBox = el("div", { id: "res-syn-out", class: "muted" }, "Loading literature synthesis & research gaps…");
+    api("/api/research/synthesis", { method: "POST", body: {} })
+      .then((syn) => {
+        const rep = (syn.replicated_claims || []).slice(0, 6).map((c) =>
+          el("li", {}, `Replicated (${(c.support || []).length} papers): ${c.s_name} ${c.p} ${c.o_name}`)
+        );
+        const gaps = (syn.research_gaps || []).slice(0, 8).map((g) =>
+          el("li", {}, `${g.method} untested on ${g.untested_on} (peer ${g.peer_method} tested it; shared: ${(g.shared || []).join(", ")})`)
+        );
+        fill(
+          synBox,
+          el("h4", {}, `Literature synthesis: ${rep.length} replicated claims · ${gaps.length} research gaps`),
+          rep.length ? el("ul", {}, ...rep) : el("p", { class: "muted" }, "No multi-paper replicated claims yet."),
+          gaps.length ? el("ul", {}, ...gaps) : el("p", { class: "muted" }, "No untested method-dataset gaps found yet.")
+        );
+      })
+      .catch(() => { /* optional */ });
+
     fill(
       out(),
       summary,
       graphBox,
+      el("h3", {}, "Literature synthesis & research gaps"),
+      synBox,
       el("h3", {}, "Bayesian modelling: source reliability, numeric pooling & EIG queue"),
       srcItems.length ? el("ul", {}, ...srcItems) : null,
       poolItems.length ? el("ul", {}, ...poolItems) : el("p", { class: "muted" }, "No pooled numeric claims yet."),
@@ -259,11 +279,33 @@
     }
   }
 
+  async function harvestTopic() {
+    const q = $("#res-arxiv-q").value.trim();
+    if (!q) return toast("Enter a topic query first.", "error");
+    const btn = $("#res-harvest");
+    setLoading(btn, true);
+    const box = $("#res-arxiv-out");
+    fill(box, el("p", { class: "muted" }, `Harvesting up to 25 papers for "${q}"…`));
+    try {
+      const data = await api("/api/research/harvest", { method: "POST", body: { query: q, max_papers: 25, provider: "arxiv" } });
+      toast(`Harvested ${data.added} papers for "${q}".`, "ok");
+      if (KF.refreshSources) KF.refreshSources();
+      const rows = (data.papers || []).map((p) => el("li", {}, `${p.id} — ${p.title}`));
+      fill(box, el("p", {}, `Added ${data.added} papers to KB.`), rows.length ? el("ul", {}, ...rows) : null);
+    } catch (err) {
+      toast(err.message, "error");
+      fill(box, el("p", { class: "muted" }, err.message));
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
   $("#res-extract")?.addEventListener("click", runExtract);
   $("#res-analyze")?.addEventListener("click", runAnalyze);
   $("#res-export-cypher")?.addEventListener("click", () => exportGraph("cypher", "knowledge_forge.cypher"));
   $("#res-export-nq")?.addEventListener("click", () => exportGraph("nquads", "knowledge_forge.nq"));
   $("#res-clear")?.addEventListener("click", runClear);
+  $("#res-harvest")?.addEventListener("click", harvestTopic);
   $("#res-arxiv-form")?.addEventListener("submit", searchArxiv);
   $("#res-ask-form")?.addEventListener("submit", askGraph);
   loadExtractors();

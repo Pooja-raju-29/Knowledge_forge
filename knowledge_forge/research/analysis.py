@@ -171,4 +171,43 @@ def answer_prompt(question: str, found: dict) -> str:
             f"Claims:\n{context_for_model(found)}\n\nQuestion: {question}")
 
 
-__all__ = ["analyze_graph", "answer_prompt", "communities", "context_for_model", "pagerank", "retrieve"]
+def literature_synthesis(result: dict, min_p: float = 0.3) -> dict:
+    """Synthesize a multi-paper graph into replicated claims, single-source claims, and research gaps."""
+    claims = [c for c in result.get("claims", []) if c.get("p_true", 0.0) >= min_p]
+    replicated = [c for c in claims if len(c.get("support", [])) >= 2]
+    single_source = [c for c in claims if len(c.get("support", [])) == 1]
+
+    eval_preds = {"evaluates_on", "uses", "achieves", "improves"}
+    by_method: dict[str, set[str]] = defaultdict(set)
+    for c in claims:
+        if c.get("p") in eval_preds:
+            by_method[c["s_name"]].add(c["o_name"])
+
+    gaps: list[dict] = []
+    methods = sorted(by_method)
+    for i, m1 in enumerate(methods):
+        for m2 in methods[i + 1:]:
+            shared = by_method[m1] & by_method[m2]
+            if not shared:
+                continue
+            for missing in sorted(by_method[m2] - by_method[m1])[:3]:
+                gaps.append({"method": m1, "untested_on": missing, "peer_method": m2, "shared": sorted(shared)[:3]})
+            for missing in sorted(by_method[m1] - by_method[m2])[:3]:
+                gaps.append({"method": m2, "untested_on": missing, "peer_method": m1, "shared": sorted(shared)[:3]})
+    return {
+        "replicated_claims": replicated[:20],
+        "single_source_claims": single_source[:20],
+        "research_gaps": gaps[:20],
+        "numeric_pools": result.get("numeric_pools", [])[:15],
+    }
+
+
+__all__ = [
+    "analyze_graph",
+    "answer_prompt",
+    "communities",
+    "context_for_model",
+    "literature_synthesis",
+    "pagerank",
+    "retrieve",
+]

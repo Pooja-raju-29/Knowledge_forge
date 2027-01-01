@@ -722,6 +722,31 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             raise NotFoundError("Those papers had no abstract to add.")
         return jsonify({"success": True, "added": added})
 
+    @route("/api/research/harvest", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_harvest():
+        """Bulk-harvest papers for a research topic (arXiv, OpenAlex, or both) and ingest into KB."""
+        data = _json_body()
+        query = _required_str(data, "query", "Query", 300)
+        max_papers = _opt_int(data, "max_papers", 25, 1, 100)
+        provider = (_opt_str(data, "provider", 20) or "arxiv").lower()
+        papers: list[dict] = []
+        if provider in ("arxiv", "both"):
+            papers.extend(research_arxiv.harvest_topic(query, max_papers=max_papers))
+        if provider in ("openalex", "both"):
+            papers.extend(research_arxiv.search_openalex(query, max_results=min(max_papers, 50)))
+        added = research_arxiv.add_to_kb(get_kb(), papers)
+        return jsonify({"success": True, "harvested": len(papers), "added": len(added), "papers": added[:25]})
+
+    @route("/api/research/synthesis", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_synthesis():
+        """Literature synthesis: replicated claims, single-source claims, and untested method-dataset gaps."""
+        data = _json_body()
+        res = _analysis(data)
+        syn = research_analysis.literature_synthesis(res, _opt_float(data, "min_p", 0.3))
+        return jsonify({"success": True, **syn})
+
     @route("/api/research/bundle/export", methods=("POST",))
     @api_endpoint(limited=True)
     def research_bundle_export():

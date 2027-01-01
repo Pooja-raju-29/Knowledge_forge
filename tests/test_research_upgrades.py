@@ -115,3 +115,31 @@ def test_to_cypher_and_zero_key_kb(tmp_path, monkeypatch) -> None:
     assert "MERGE (n:Entity" in cypher
     assert ":IMPROVES" in cypher
     assert "[:VARIANT_OF]" in cypher
+
+
+def test_literature_synthesis_and_harvest_pagination(monkeypatch) -> None:
+    from knowledge_forge.research import analysis, arxiv
+
+    sample = {
+        "claims": [
+            {"s_name": "Longformer", "p": "evaluates_on", "o_name": "WikiHop", "p_true": 0.9, "support": ["p1", "p2"]},
+            {"s_name": "Longformer", "p": "evaluates_on", "o_name": "TriviaQA", "p_true": 0.85, "support": ["p1"]},
+            {"s_name": "BigBird", "p": "evaluates_on", "o_name": "WikiHop", "p_true": 0.88, "support": ["p3"]},
+        ],
+        "numeric_pools": [],
+    }
+    syn = analysis.literature_synthesis(sample)
+    assert len(syn["replicated_claims"]) == 1
+    assert len(syn["single_source_claims"]) == 2
+    assert any(g["method"] == "BigBird" and g["untested_on"] == "TriviaQA" for g in syn["research_gaps"])
+
+    monkeypatch.setattr(
+        arxiv,
+        "search",
+        lambda q, max_results=25, sort="relevance", start=0: [
+            {"id": f"2401.{start + i:05d}", "title": f"Paper {start + i}", "abstract": "abs"}
+            for i in range(min(max_results, 25))
+        ],
+    )
+    harvested = arxiv.harvest_topic("efficient attention", max_papers=30)
+    assert len(harvested) == 30
