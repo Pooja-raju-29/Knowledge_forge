@@ -747,6 +747,19 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         syn = research_analysis.literature_synthesis(res, _opt_float(data, "min_p", 0.3))
         return jsonify({"success": True, **syn})
 
+    @route("/api/research/diff", methods=("POST",))
+    @api_endpoint(limited=True)
+    def research_diff():
+        """Compare two sources at the resolved-claim level (shared, divergent, and unique claims)."""
+        data = _json_body()
+        res = _analysis(data)
+        diff = research_analysis.diff_sources(
+            res,
+            _required_str(data, "source_a", "Source A", 200),
+            _required_str(data, "source_b", "Source B", 200),
+        )
+        return jsonify({"success": True, **diff})
+
     @route("/api/research/bundle/export", methods=("POST",))
     @api_endpoint(limited=True)
     def research_bundle_export():

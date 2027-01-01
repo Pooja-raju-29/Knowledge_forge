@@ -74,7 +74,8 @@ def analyze(sources: set[str] | None = None) -> dict:
         if s and o and s != o:
             claims.append({"s": s, "p": q["p"], "o": o,
                            "time": "" if q["p"] in quads_mod.TIME_INVARIANT else q["time"], "negated": q["negated"],
-                           "conf": q["conf"], "source": q["source"], "quote": q["quote"], "passage": q["passage"]})
+                           "conf": q["conf"], "source": q["source"], "quote": q["quote"], "passage": q["passage"],
+                           "speaker": parser.speaker_attribution(q.get("quote", ""))})
     stypes = store.source_types()
     priors = {s: truth.source_prior(stypes.get(s, "")) for s in {c["source"] for c in claims}}
     out = truth.discover(claims, priors)

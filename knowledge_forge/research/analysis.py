@@ -202,11 +202,56 @@ def literature_synthesis(result: dict, min_p: float = 0.3) -> dict:
     }
 
 
+def diff_sources(result: dict, source_a: str, source_b: str) -> dict:
+    """Compare two sources at the resolved-claim level: shared, conflicting, and unique claims."""
+    claims = result.get("claims", [])
+    by_a: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    by_b: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    exact_a: dict[tuple[str, str, str], dict] = {}
+    exact_b: dict[tuple[str, str, str], dict] = {}
+
+    for c in claims:
+        k3 = (c["s"], c["p"], c["o"])
+        k2 = (c["s"], c["p"])
+        if source_a in c.get("support", []) or source_a in c.get("against", []):
+            exact_a[k3] = c
+            by_a[k2].append(c)
+        if source_b in c.get("support", []) or source_b in c.get("against", []):
+            exact_b[k3] = c
+            by_b[k2].append(c)
+
+    shared = [c for k, c in exact_a.items() if k in exact_b]
+    only_a = [c for k, c in exact_a.items() if k not in exact_b]
+    only_b = [c for k, c in exact_b.items() if k not in exact_a]
+    divergences = []
+    for k2 in sorted(set(by_a) & set(by_b)):
+        objs_a = {c["o_name"] for c in by_a[k2]}
+        objs_b = {c["o_name"] for c in by_b[k2]}
+        if objs_a != objs_b:
+            divergences.append(
+                {
+                    "s_name": by_a[k2][0]["s_name"],
+                    "p": k2[1],
+                    "a_values": sorted(objs_a),
+                    "b_values": sorted(objs_b),
+                }
+            )
+    return {
+        "source_a": source_a,
+        "source_b": source_b,
+        "shared": shared[:20],
+        "only_a": only_a[:20],
+        "only_b": only_b[:20],
+        "divergences": divergences[:20],
+    }
+
+
 __all__ = [
     "analyze_graph",
     "answer_prompt",
     "communities",
     "context_for_model",
+    "diff_sources",
     "literature_synthesis",
     "pagerank",
     "retrieve",

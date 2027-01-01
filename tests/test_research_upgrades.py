@@ -143,3 +143,41 @@ def test_literature_synthesis_and_harvest_pagination(monkeypatch) -> None:
     )
     harvested = arxiv.harvest_topic("efficient attention", max_papers=30)
     assert len(harvested) == 30
+
+
+def test_echo_discounting_and_source_diff() -> None:
+    from knowledge_forge.research import analysis
+
+    # 1 original + 2 copying/citing echoes should NOT inflate like 3 independent sources
+    claims_echo = [
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9, "source": "paper1",
+         "quote": "FlashAttention reduces GPU memory reads significantly.", "speaker": "self_paper"},
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9, "source": "blog1",
+         "quote": "FlashAttention reduces GPU memory reads significantly.", "speaker": "self_paper"},
+        {"s": "e1", "p": "improves", "o": "e2", "time": "", "negated": False, "conf": 0.9, "source": "paper2",
+         "quote": "Dao et al. showed FlashAttention reduces GPU memory reads.", "speaker": "cited_paper"},
+    ]
+    claims_indep = [
+        {**c, "quote": f"Unique independent study {i} confirms speedup.", "speaker": "self_paper"}
+        for i, c in enumerate(claims_echo)
+    ]
+    res_echo = truth.discover(claims_echo, {"paper1": 0.7, "blog1": 0.6, "paper2": 0.7})
+    res_indep = truth.discover(claims_indep, {"paper1": 0.7, "blog1": 0.6, "paper2": 0.7})
+    assert res_echo["claims"][0]["p_true"] < res_indep["claims"][0]["p_true"]
+    assert set(res_echo["claims"][0]["echo_sources"]) == {"blog1", "paper2"}
+
+    diff = analysis.diff_sources(
+        {
+            "claims": [
+                {"s": "e1", "s_name": "Transformer", "p": "achieves", "o": "e2", "o_name": "28.4 BLEU",
+                 "support": ["p1"], "against": []},
+                {"s": "e1", "s_name": "Transformer", "p": "achieves", "o": "e3", "o_name": "61.4 BLEU",
+                 "support": ["p2"], "against": []},
+            ]
+        },
+        "p1",
+        "p2",
+    )
+    assert len(diff["divergences"]) == 1
+    assert diff["divergences"][0]["a_values"] == ["28.4 BLEU"]
+    assert diff["divergences"][0]["b_values"] == ["61.4 BLEU"]
