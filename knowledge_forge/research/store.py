@@ -19,6 +19,7 @@ CREATE INDEX IF NOT EXISTS quads_source ON quads(source);
 CREATE TABLE IF NOT EXISTS source_meta (source TEXT PRIMARY KEY, source_type TEXT);
 """
 _lock = threading.Lock()
+_initialized_paths: set[str] = set()
 
 
 def db_path() -> str:
@@ -29,10 +30,16 @@ def db_path() -> str:
 def _conn():
     path = db_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    if not os.path.exists(path):
+        _initialized_paths.discard(path)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
     try:
-        con.executescript(_SCHEMA)
+        if path not in _initialized_paths:
+            con.execute("PRAGMA journal_mode=WAL;")
+            con.execute("PRAGMA synchronous=NORMAL;")
+            con.executescript(_SCHEMA)
+            _initialized_paths.add(path)
         yield con
         con.commit()
     finally:
