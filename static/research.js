@@ -308,6 +308,7 @@
 
     const claimItems = claims.filter((c) => (c.p_true || 0) >= minProbFilter).slice(0, 25).map((c) => {
       const pct = Math.round((c.p_true || 0) * 100);
+      const echo = (c.echo_sources || []).length ? ` · echo-discounted: ${c.echo_sources.length}` : "";
       const quote = c.evidence && c.evidence[0] && c.evidence[0].quote ? ` — "${c.evidence[0].quote}"` : "";
       return el(
         "li",
@@ -315,7 +316,7 @@
         el("strong", {}, `${c.s_name} `),
         el("code", {}, c.p),
         el("strong", {}, ` ${c.o_name}`),
-        ` · ${pct}% (${c.status || "unknown"})`,
+        ` · ${pct}% (${c.status || "unknown"}${echo})`,
         el("span", { class: "muted" }, quote)
       );
     });
@@ -535,6 +536,28 @@
     }
   }
 
+  async function diffSources(e) {
+    e.preventDefault();
+    const source_a = $("#res-diff-a").value.trim();
+    const source_b = $("#res-diff-b").value.trim();
+    if (!source_a || !source_b) return;
+    const box = $("#res-diff-out");
+    fill(box, el("p", { class: "muted" }, `Comparing ${source_a} vs ${source_b}…`));
+    try {
+      const d = await api("/api/research/diff", { method: "POST", body: { source_a, source_b } });
+      const divs = (d.divergences || []).map((x) =>
+        el("li", {}, `${x.s_name} ${x.p}: ${x.a_values.join(", ")} vs ${x.b_values.join(", ")}`)
+      );
+      fill(
+        box,
+        el("p", {}, `Shared: ${(d.shared || []).length} · Divergences: ${divs.length} · Only A: ${(d.only_a || []).length} · Only B: ${(d.only_b || []).length}`),
+        divs.length ? el("ul", {}, ...divs) : null
+      );
+    } catch (err) {
+      fill(box, el("p", { class: "muted" }, err.message));
+    }
+  }
+
   $("#res-extract")?.addEventListener("click", runExtract);
   $("#res-analyze")?.addEventListener("click", runAnalyze);
   $("#res-export-cypher")?.addEventListener("click", () => exportGraph("cypher", "knowledge_forge.cypher"));
@@ -545,5 +568,6 @@
   $("#res-arxiv-form")?.addEventListener("submit", searchArxiv);
   $("#res-ask-form")?.addEventListener("submit", askGraph);
   $("#res-path-form")?.addEventListener("submit", findPath);
+  $("#res-diff-form")?.addEventListener("submit", diffSources);
   loadExtractors();
 })();

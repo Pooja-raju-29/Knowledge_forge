@@ -46,18 +46,46 @@ def _logodds_vote(r: float) -> float:
     return math.log(r / (1 - r))
 
 
+def _token_set(text: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", (text or "").lower()) if len(w) > 2 or w.isdigit()}
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
 def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25) -> dict:
-    """Run truth discovery.
+    """Run truth discovery with citation/copy echo discounting.
 
     ``claims``: one item per assertion with entity ids already resolved:
-    ``{"s", "p", "o", "time", "negated", "conf", "source"}``. ``priors``: source -> prior reliability.
-    Returns ``{"claims": [...], "sources": {source: reliability}, "groups": [...], "iterations": k}``.
+    ``{"s", "p", "o", "time", "negated", "conf", "source", ...}``. ``priors``: source -> prior reliability.
+    Returns ``{"claims": [...], "sources": {source: reliability}, "conflicts": [...], "iterations": k}``.
     """
-    # one vote per (source, claim): the strongest assertion wins, a denial and an assertion cancel by weight
+    # one vote per (source, claim): the strongest assertion wins, discounted if cited/copied echo
     votes: dict[tuple, dict[str, float]] = defaultdict(dict)
+    seen_quotes: dict[tuple, list[tuple[str, set[str]]]] = defaultdict(list)
+    echoes: dict[tuple, set[str]] = defaultdict(set)
+
     for c in claims:
         key = (c["s"], c["p"], c["o"], c.get("time", ""))
-        w = c["conf"] * (-1.0 if c.get("negated") else 1.0)
+        quote = c.get("quote", "")
+        discount = 1.0
+        if c.get("speaker") == "cited_paper":
+            discount = 0.35
+            echoes[key].add(c["source"])
+        else:
+            q_toks = _token_set(quote)
+            if len(q_toks) >= 6:
+                for prev_src, prev_toks in seen_quotes[key]:
+                    if prev_src != c["source"] and len(prev_toks) >= 6 and _jaccard(q_toks, prev_toks) >= 0.75:
+                        discount = 0.15
+                        echoes[key].add(c["source"])
+                        break
+                seen_quotes[key].append((c["source"], q_toks))
+
+        w = c["conf"] * discount * (-1.0 if c.get("negated") else 1.0)
         cur = votes[key].get(c["source"])
         if cur is None or abs(w) > abs(cur):
             votes[key][c["source"]] = w
@@ -110,6 +138,7 @@ def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25)
         out.append({"s": s, "p": p, "o": o, "time": t, "p_true": round(belief[key], 4),
                     "support": sorted(src for src, w in vs.items() if w > 0),
                     "against": sorted(src for src, w in vs.items() if w < 0),
+                    "echo_sources": sorted(echoes.get(key, set())),
                     "functional": p in FUNCTIONAL})
     out.sort(key=lambda c: -c["p_true"])
 
