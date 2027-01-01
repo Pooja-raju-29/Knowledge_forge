@@ -609,7 +609,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             name = "pattern"
         gen = None
         if name in ("llm", "auto", "hybrid") and get_settings().model_configured:
-            gen = lambda prompt: generate_content(prompt, system=SYSTEM_INSTRUCTION, json_mode=True)  # noqa: E731
+            gen = lambda prompt: generate_content(prompt, json_mode=True)  # noqa: E731
         try:
             extractor = extractors.build(name, generate=gen, model=_opt_str(data, "ner_model", 200))
         except extractors.ExtractorUnavailable as exc:
