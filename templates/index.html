@@ -354,6 +354,7 @@
             <button class="btn" id="res-analyze">Analyze</button>
             <button class="btn" id="res-export-cypher">Neo4j Cypher</button>
             <button class="btn" id="res-export-nq">N-Quads</button>
+            <button class="btn" id="res-export-bundle">Bundle (.json)</button>
             <button class="btn ghost" id="res-clear">Clear</button>
           </div>
         </div>
@@ -361,10 +362,15 @@
         <div class="cards">
           <article class="card">
             <div class="card-head">
-              <div><h3>Topic paper harvester</h3><p class="muted">Search arXiv or bulk-harvest up to 25 papers on a topic into your KB.</p></div>
+              <div><h3>Topic paper harvester</h3><p class="muted">Search arXiv or bulk-harvest up to 25 papers from arXiv &amp; OpenAlex into your KB.</p></div>
             </div>
             <form class="inline-form" id="res-arxiv-form">
               <input type="text" id="res-arxiv-q" placeholder="Topic or query (e.g. FlashAttention, LoRA, efficient attention)..." required>
+              <select id="res-harvest-provider" aria-label="Paper source">
+                <option value="arxiv">arXiv</option>
+                <option value="openalex">OpenAlex</option>
+                <option value="both">Both</option>
+              </select>
               <button class="btn" type="submit">Search</button>
               <button class="btn primary" type="button" id="res-harvest">Harvest 25</button>
             </form>
@@ -373,13 +379,19 @@
 
           <article class="card">
             <div class="card-head">
-              <div><h3>Ask the claim graph</h3><p class="muted">Entity-local + community-global retrieval over resolved claims.</p></div>
+              <div><h3>Ask &amp; trace claim paths</h3><p class="muted">Query the claim graph or find the strongest belief chain between two entities.</p></div>
             </div>
             <form class="inline-form" id="res-ask-form">
               <input type="text" id="res-ask-q" placeholder="Ask a question over extracted claims..." required>
               <button class="btn" type="submit">Ask</button>
             </form>
             <div id="res-ask-out" class="card-body"><p class="placeholder">Extract and analyze sources, then ask a question.</p></div>
+            <form class="inline-form" id="res-path-form">
+              <input type="text" id="res-path-a" placeholder="From entity (e.g. FlashAttention)" required>
+              <input type="text" id="res-path-b" placeholder="To entity (e.g. Transformer)" required>
+              <button class="btn" type="submit">Find path</button>
+            </form>
+            <div id="res-path-out" class="card-body"></div>
           </article>
         </div>
 

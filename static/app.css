@@ -617,3 +617,11 @@ hr{border:0;border-top:1px solid var(--border)}
 .conflicts li,.dec-body > p,.dec-list,.syl-reason,.mistakes{font-family:var(--serif)}
 .conflicts li{font-size:15px}
 .q-card.right .q-option:has(input:checked){border-color:var(--ok);background:var(--ok-soft)}
+
+/* Research Workbench Graph & Analytics */
+.res-graph-wrap{display:flex;flex-direction:column;gap:8px}
+.res-graph-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.res-graph-controls input[type="text"]{min-width:180px;flex:1}
+.kf-res-svg{border:1px solid var(--border);border-radius:10px;background:var(--bg);touch-action:none}
+.res-legend{font-size:12px}
+.res-dossier-box{border-top:1px solid var(--border);padding-top:10px;margin-top:6px}
