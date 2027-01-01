@@ -83,7 +83,8 @@ def discover(claims: list[dict], priors: dict[str, float], iterations: int = 25)
                         discount = 0.15
                         echoes[key].add(c["source"])
                         break
-                seen_quotes[key].append((c["source"], q_toks))
+                if len(seen_quotes[key]) < 12:
+                    seen_quotes[key].append((c["source"], q_toks))
 
         w = c["conf"] * discount * (-1.0 if c.get("negated") else 1.0)
         cur = votes[key].get(c["source"])

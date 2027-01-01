@@ -153,10 +153,11 @@ def best_path(result: dict, a: str, b: str, min_p: float = 0.3, max_hops: int = 
                 heapq.heappush(heap, (nd, hops + 1, v))
     if eb["id"] not in prev:
         return None
+    by_id = {e["id"]: e["name"] for e in result["entities"]}
     steps, node = [], eb["id"]
     while node != ea["id"]:
         u, c = prev[node]
-        steps.append({"from": next(e["name"] for e in result["entities"] if e["id"] == u), "claim": c})
+        steps.append({"from": by_id.get(u, u), "claim": c})
         node = u
     steps.reverse()
     return {"from": ea["name"], "to": eb["name"], "steps": steps, "p": round(math.exp(-dist[eb["id"]]), 4)}

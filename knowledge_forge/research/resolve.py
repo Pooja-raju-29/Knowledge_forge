@@ -11,7 +11,7 @@ import difflib
 import math
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 _TITLES = frozenset("mr mrs ms dr prof professor sir lord lady president general king queen".split())
 _ORG_SUFFIX = frozenset("inc ltd llc corp corporation co company gmbh plc ag sa".split())
@@ -246,7 +246,7 @@ def resolve(
         best = max(members, key=lambda i: (len(name_tokens(items[i]["name"])), items[i]["count"]))
         types = [items[i]["type"] for i in members if items[i]["type"] != "Other"]
         ent = {"id": f"e{k + 1}", "name": items[best]["name"],
-               "type": max(set(types), key=types.count) if types else "Other",
+               "type": Counter(types).most_common(1)[0][0] if types else "Other",
                "aliases": sorted({f for i in members for f in items[i]["forms"]} - {items[best]["name"]}),
                "mentions": sum(items[i]["count"] for i in members),
                "sources": sorted({s for i in members for s in items[i]["sources"]})}
